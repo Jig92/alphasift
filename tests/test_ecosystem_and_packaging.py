@@ -151,7 +151,7 @@ def test_top_level_public_api_exports_and_import_order() -> None:
         assert proc.returncode == 0, proc.stderr
 
 
-def test_server_json_and_readme_zh_cn_quickstart_contract():
+def test_server_json_and_readme_quickstart_contract():
     import json
 
     root = _repo_root()
@@ -164,12 +164,10 @@ def test_server_json_and_readme_zh_cn_quickstart_contract():
     assert data["packages"][0]["identifier"] == "alphasift"
     assert data["packages"][0]["transport"]["type"] == "stdio"
 
-    zh_stub = (root / "README.zh-CN.md").read_text(encoding="utf-8")
-    assert "alphasift run " not in zh_stub
-    assert "alphasift quickstart" in zh_stub
-    assert "<!-- mcp-name: io.github.ZhuLinsen/alphasift -->" in (root / "README.md").read_text(
-        encoding="utf-8"
-    )
+    readme = (root / "README.md").read_text(encoding="utf-8")
+    assert "alphasift run " not in readme
+    assert "alphasift quickstart" in readme
+    assert "<!-- mcp-name: io.github.ZhuLinsen/alphasift -->" in readme
 
 
 def test_benchmark_smoke_guards_bool_and_nonfinite_rows():

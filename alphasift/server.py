@@ -31,7 +31,7 @@ from alphasift.doctor import doctor_data_sources, doctor_radar_readiness
 from alphasift.market_digest import build_markets_digest, load_multi_market_runs
 from alphasift.market_regime import compute_market_regime, compute_market_regime_series
 from alphasift.jsonutil import dumps_strict_json, finite_float, safe_int
-from alphasift.markets import MARKETS, get_market
+from alphasift.markets import ACTIVE_MARKET_IDS, ACTIVE_MARKETS, DEFAULT_MARKET, get_active_market
 from alphasift.normalize import safe_bool, safe_text
 from alphasift.overview import build_overview
 from alphasift.pack import PackError, load_pack, pack_dir
@@ -87,7 +87,7 @@ def build_api_response(
         code_arg = _single(params, "code")
         if not code_arg:
             return 400, {"error": "missing_code", "message": "Query parameter 'code' is required."}
-        market_arg = (_single(params, "market") or "cn").lower()
+        market_arg = (_single(params, "market") or DEFAULT_MARKET).lower()
         include_ann = _bool_param(params, "announcements", False)
         allow_live = _bool_param(params, "live", False)
         runs_limit = _int_param(params, "runs_limit", 30, min_val=0, max_val=100)
@@ -95,7 +95,7 @@ def build_api_response(
         try:
             return 200, diagnose_stock(
                 code_arg,
-                market=market_arg,
+                market=get_active_market(market_arg).id,
                 config=config,
                 include_announcements=include_ann,
                 allow_live_fetch=allow_live,
@@ -112,7 +112,7 @@ def build_api_response(
         market_arg = (_single(params, "id") or _single(params, "market")).lower()
         if market_arg:
             try:
-                spec = get_market(market_arg)
+                spec = get_active_market(market_arg)
             except ValueError as exc:
                 return 404, {
                     "error": "market_not_found",
@@ -122,7 +122,7 @@ def build_api_response(
             return 200, {"schema_version": 1, "market": asdict(spec)}
         return 200, {
             "schema_version": 1,
-            "markets": [asdict(item) for item in MARKETS.values()],
+            "markets": [asdict(item) for item in ACTIVE_MARKETS.values()],
         }
     if path == "/overview":
         strategy_arg = _single(params, "strategy") or None
@@ -140,6 +140,7 @@ def build_api_response(
                     runs_limit=_int_param(params, "runs_limit", 5, min_val=1, max_val=200),
                     live_data_check=_bool_param(params, "live", False),
                     strategy_match=_strategy_match_params(params),
+                    markets=ACTIVE_MARKET_IDS,
                     match_limit=_int_param(params, "match_limit", 5, min_val=1, max_val=100),
                 ),
                 data_dir=config.data_dir,
@@ -154,10 +155,11 @@ def build_api_response(
                 "strategies": match_strategies(
                     config.strategies_dir,
                     **criteria,
+                    markets=ACTIVE_MARKET_IDS,
                     limit=_int_param(params, "limit", 20, min_val=1, max_val=200),
                 ),
             }
-        all_strategies = [asdict(item) for item in list_strategies(config.strategies_dir)]
+        all_strategies = [asdict(item) for item in list_strategies(config.strategies_dir, markets=ACTIVE_MARKET_IDS)]
         if "limit" in params:
             limit = _int_param(params, "limit", 200, min_val=1, max_val=200)
             all_strategies = all_strategies[:limit]
@@ -199,11 +201,12 @@ def build_api_response(
             }
         return 200, {"schema_version": 1, "comparison": comparison}
     if path == "/strategy-facets":
-        return 200, strategy_facets(config.strategies_dir)
+        return 200, strategy_facets(config.strategies_dir, markets=ACTIVE_MARKET_IDS)
     if path == "/strategy-cards":
         try:
             return 200, build_strategy_cards(
                 config,
+                markets=ACTIVE_MARKET_IDS,
                 strategy_name=_single(params, "strategy") or None,
                 runs_limit=_int_param(params, "limit", 100, min_val=1, max_val=200),
                 live_data_check=_bool_param(params, "live", False),
@@ -222,6 +225,7 @@ def build_api_response(
                 snapshot_sources=_multi(params, "snapshot_source") or None,
                 daily_source=_single(params, "daily_source") or None,
                 daily_code=_single(params, "daily_code") or "000001",
+                market=get_active_market(_single(params, "market") or DEFAULT_MARKET).id,
                 run_live=_bool_param(params, "live", False),
                 check_daily=not _bool_param(params, "no_daily", False),
                 strategy_name=strategy_name,
@@ -351,19 +355,31 @@ def build_api_response(
         include_exp = _bool_param(params, "include_experimental", True)
         return 200, {
             "schema_version": 1,
-            "patterns": [asdict(item) for item in list_patterns(include_experimental=include_exp)],
+            "patterns": [
+                asdict(item) for item in list_patterns(include_experimental=include_exp)
+                if set(item.market_scope).intersection(ACTIVE_MARKET_IDS)
+            ],
         }
-    if path == "/markets-digest":
+    if path in {"/markets-digest", "/daily-report"}:
+        if path == "/daily-report" and (_single(params, "ai_brief") or "").lower() == "on":
+            return 403, {"error": "llm_get_disabled", "message": "HTTP GET requests do not spend LLM credits."}
+        if path == "/daily-report" and {"expected_trade_date", "allow_stale_pack"}.intersection(params):
+            return 400, {"error": "invalid_request", "message": "China pack options do not apply to this digest."}
+        if path == "/daily-report" and _multi(params, "run_id"):
+            return 400, {
+                "error": "invalid_run_id",
+                "message": "Market digests select saved runs by market and trading date.",
+            }
         raw_markets = _multi(params, "markets") or _multi(params, "market")
         if raw_markets:
             markets = list(dict.fromkeys(m.lower() for m in raw_markets))
-            if len(markets) > 7:
-                return 400, {"error": "invalid_request", "message": "Too many markets requested (max 7)."}
+            if len(markets) > len(ACTIVE_MARKET_IDS):
+                return 400, {"error": "invalid_request", "message": "Choose from the US and India markets."}
         else:
-            markets = ["us", "hk", "jp", "kr", "tw", "in"]
+            markets = list(ACTIVE_MARKET_IDS)
         try:
             for m in markets:
-                get_market(m)
+                get_active_market(m)
             trade_date = _single(params, "trade_date") or None
             if trade_date is not None:
                 if len(trade_date) != 10:
@@ -389,173 +405,181 @@ def build_api_response(
             )
         except ValueError as exc:
             return 400, {"error": "invalid_request", "message": str(exc)}
-    if path in {"/market-stats", "/patterns/scan", "/patterns/replay", "/daily-report"}:
-        safe_run_paths: list[str] = []
-        if path == "/daily-report":
-            requested_ai_brief = (_single(params, "ai_brief") or "off").lower()
-            if requested_ai_brief == "on":
-                return 403, {
-                    "error": "llm_get_disabled",
-                    "message": "HTTP GET /daily-report does not spend LLM credits; use CLI daily-report --ai-brief on.",
-                }
-            for raw_id in _multi(params, "run_id"):
-                try:
-                    safe_run_paths.append(str(_validate_safe_run_file(raw_id, data_dir=config.data_dir)))
-                except ValueError as exc:
-                    return 400, {"error": "invalid_run_id", "message": str(exc), "run_id": raw_id}
-        try:
-            daily_pack = load_pack(pack_dir(config))
-        except (OSError, PackError, ValueError) as exc:
-            return 503, {
-                "error": "pack_unavailable",
-                "message": f"CN DailyPack unavailable: {exc}",
-            }
-        trade_date = _single(params, "trade_date") or None
-        try:
-            if path == "/market-stats":
-                days = _int_param(params, "days", 1, min_val=1, max_val=250)
-                if days <= 1:
-                    return 200, compute_market_regime(daily_pack, trade_date=trade_date).to_dict()
-                if trade_date is not None:
-                    dates = [str(d) for d in daily_pack.dates]
-                    if trade_date not in dates:
-                        raise ValueError(f"trade_date {trade_date!r} not found in DailyPack")
-                    end_idx = dates.index(trade_date)
-                else:
-                    end_idx = len(daily_pack.dates) - 1
-                series = compute_market_regime_series(daily_pack, end_index=end_idx)[-days:]
-                return 200, {"schema_version": 1, "days": [item.to_dict() for item in series]}
-            if path == "/patterns/scan":
-                include_exp = _bool_param(params, "include_experimental", False)
-                selected_patterns, pat_err = _validate_pattern_selection(_multi(params, "pattern"))
-                if pat_err is not None:
-                    return pat_err
-                payload = scan_patterns(
-                    daily_pack,
-                    patterns=selected_patterns,
-                    trade_date=trade_date,
-                    include_experimental=include_exp,
-                ).to_dict()
-                if _bool_param(params, "with_kline", False):
-                    sig_codes: list[str] = []
-                    for items in (payload.get("signals_by_pattern") or {}).values():
-                        for item in list(items)[:12]:
-                            code = str(item.get("code") or "")
-                            if code:
-                                sig_codes.append(code)
-                    if sig_codes:
-                        klines = extract_mini_kline_bars(
-                            daily_pack,
-                            sig_codes,
-                            trade_date=payload.get("trade_date"),
-                            bars=20,
-                        )
-                        for items in (payload.get("signals_by_pattern") or {}).values():
-                            for item in items:
-                                item["kline"] = klines.get(str(item.get("code") or ""), [])
-                return 200, payload
-            if path == "/patterns/replay":
-                selected_patterns, pat_err = _validate_pattern_selection(_multi(params, "pattern"))
-                if pat_err is not None:
-                    return pat_err
-                warmup_days = _int_param(params, "warmup_days", 60, min_val=10, max_val=200)
-                cost_bps = _float_param(params, "cost_bps", default=25.0, min_val=0.0, max_val=200.0)
-                assert cost_bps is not None
-                allowed_regimes = _multi(params, "allowed_regime") or None
-                excluded_regimes = _multi(params, "exclude_regime") or None
-                max_overhead_pct = _float_param(
-                    params,
-                    "max_overhead_pct",
-                    default=None,
-                    min_val=0.0,
-                    max_val=100.0,
-                    exclusive_min=True,
-                )
-                benchmark_df = (
-                    load_cn_benchmark(lookback_days=max(len(daily_pack.dates) + 40, 320))
-                    if _bool_param(params, "live_benchmark", False)
-                    else pd.DataFrame()
-                )
-                report = replay_patterns(
-                    daily_pack,
-                    patterns=selected_patterns,
-                    benchmark_df=benchmark_df,
-                    warmup_days=warmup_days,
-                    cost_bps=cost_bps,
-                    allowed_regimes=allowed_regimes,
-                    excluded_regimes=excluded_regimes,
-                    max_overhead_pct=max_overhead_pct,
-                )
-                return 200, {
-                    "schema_version": 1,
-                    "generated_at": report.get("generated_at"),
-                    "entry_mode": report.get("entry_mode"),
-                    "cost_bps": report.get("cost_bps"),
-                    "walk_forward_boundary_policy": report.get("walk_forward_boundary_policy"),
-                    "regime_filter": report.get("regime_filter"),
-                    "overhead_filter": report.get("overhead_filter"),
-                    "graduation_rule": report.get("graduation_rule"),
-                    "pack_summary": report.get("pack_summary"),
-                    "universe_baseline": report.get("universe_baseline"),
-                    "patterns": [
-                        {
-                            "pattern": item.get("pattern"),
-                            "display_name": item.get("display_name"),
-                            "family": item.get("family"),
-                            "mode": item.get("mode"),
-                            "total_signals": item.get("total_signals"),
-                            "untradable_share_pct": item.get("untradable_share_pct"),
-                            "horizons": item.get("horizons"),
-                            "graduation": item.get("graduation"),
-                            "stability": item.get("stability"),
-                            "walk_forward_regime_audit": item.get("walk_forward_regime_audit"),
-                        }
-                        for item in (report.get("patterns") or [])
-                    ],
-                }
-            # /daily-report
-            include_ann = _bool_param(params, "announcements", False)
-            include_runs = _bool_param(params, "include_runs", True)
-            run_ids = safe_run_paths or None
-            expected_date = _single(params, "expected_trade_date") or None
-            allow_stale = _bool_param(params, "allow_stale_pack", True)
-            default_detail = _safe_detail_url(config.dashboard_url, fallback="../index.html")
-            detail_url = _safe_detail_url(_single(params, "detail_url") or default_detail, fallback=default_detail)
-            # Read-only HTTP GET never spends paid LLM credits by default.
-            ai_brief = "off"
-            ann_max = _int_param(params, "announcement_max_codes", 8, min_val=0, max_val=30)
-            strategy_runs = (
-                load_daily_report_runs(
-                    config,
-                    run_refs=run_ids,
-                    trade_date=trade_date or daily_pack.trade_date,
-                )
-                if include_runs
-                else []
-            )
-            return 200, build_daily_report(
-                daily_pack,
-                trade_date=trade_date,
-                expected_trade_date=expected_date,
-                allow_stale_pack=allow_stale,
-                detail_url=detail_url,
-                strategy_runs=strategy_runs,
-                include_announcements=include_ann,
-                announcement_max_codes=ann_max,
-                announcement_cache_dir=(
-                    config.llm_candidate_context_cache_dir
-                    or (config.data_dir / "candidate_context_cache")
-                ),
-                ai_brief_mode=ai_brief,
-                config=config,
-            )
-        except (ValueError, IndexError, FileNotFoundError) as exc:
-            return 400, {"error": "invalid_request", "message": str(exc)}
+    if path in {"/market-stats", "/patterns/scan", "/patterns/replay"}:
+        return _build_legacy_pack_response(config, path, params)
+
     return 404, {
         "error": "not_found",
         "path": path,
         "available_endpoints": _index_payload()["endpoints"],
     }
+
+
+def _build_legacy_pack_response(
+    config: Config, path: str, params: dict[str, list[str]],
+) -> tuple[int, dict[str, Any]]:
+    """Serve explicit historical pack operations outside the active market catalog."""
+    safe_run_paths: list[str] = []
+    if path == "/daily-report":
+        requested_ai_brief = (_single(params, "ai_brief") or "off").lower()
+        if requested_ai_brief == "on":
+            return 403, {
+                "error": "llm_get_disabled",
+                "message": "HTTP GET /daily-report does not spend LLM credits; use CLI daily-report --ai-brief on.",
+            }
+        for raw_id in _multi(params, "run_id"):
+            try:
+                safe_run_paths.append(str(_validate_safe_run_file(raw_id, data_dir=config.data_dir)))
+            except ValueError as exc:
+                return 400, {"error": "invalid_run_id", "message": str(exc), "run_id": raw_id}
+    try:
+        daily_pack = load_pack(pack_dir(config))
+    except (OSError, PackError, ValueError) as exc:
+        return 503, {
+            "error": "pack_unavailable",
+            "message": f"CN DailyPack unavailable: {exc}",
+        }
+    trade_date = _single(params, "trade_date") or None
+    try:
+        if path == "/market-stats":
+            days = _int_param(params, "days", 1, min_val=1, max_val=250)
+            if days <= 1:
+                return 200, compute_market_regime(daily_pack, trade_date=trade_date).to_dict()
+            if trade_date is not None:
+                dates = [str(d) for d in daily_pack.dates]
+                if trade_date not in dates:
+                    raise ValueError(f"trade_date {trade_date!r} not found in DailyPack")
+                end_idx = dates.index(trade_date)
+            else:
+                end_idx = len(daily_pack.dates) - 1
+            series = compute_market_regime_series(daily_pack, end_index=end_idx)[-days:]
+            return 200, {"schema_version": 1, "days": [item.to_dict() for item in series]}
+        if path == "/patterns/scan":
+            include_exp = _bool_param(params, "include_experimental", False)
+            selected_patterns, pat_err = _validate_pattern_selection(_multi(params, "pattern"))
+            if pat_err is not None:
+                return pat_err
+            payload = scan_patterns(
+                daily_pack,
+                patterns=selected_patterns,
+                trade_date=trade_date,
+                include_experimental=include_exp,
+            ).to_dict()
+            if _bool_param(params, "with_kline", False):
+                sig_codes: list[str] = []
+                for items in (payload.get("signals_by_pattern") or {}).values():
+                    for item in list(items)[:12]:
+                        code = str(item.get("code") or "")
+                        if code:
+                            sig_codes.append(code)
+                if sig_codes:
+                    klines = extract_mini_kline_bars(
+                        daily_pack,
+                        sig_codes,
+                        trade_date=payload.get("trade_date"),
+                        bars=20,
+                    )
+                    for items in (payload.get("signals_by_pattern") or {}).values():
+                        for item in items:
+                            item["kline"] = klines.get(str(item.get("code") or ""), [])
+            return 200, payload
+        if path == "/patterns/replay":
+            selected_patterns, pat_err = _validate_pattern_selection(_multi(params, "pattern"))
+            if pat_err is not None:
+                return pat_err
+            warmup_days = _int_param(params, "warmup_days", 60, min_val=10, max_val=200)
+            cost_bps = _float_param(params, "cost_bps", default=25.0, min_val=0.0, max_val=200.0)
+            assert cost_bps is not None
+            allowed_regimes = _multi(params, "allowed_regime") or None
+            excluded_regimes = _multi(params, "exclude_regime") or None
+            max_overhead_pct = _float_param(
+                params,
+                "max_overhead_pct",
+                default=None,
+                min_val=0.0,
+                max_val=100.0,
+                exclusive_min=True,
+            )
+            benchmark_df = (
+                load_cn_benchmark(lookback_days=max(len(daily_pack.dates) + 40, 320))
+                if _bool_param(params, "live_benchmark", False)
+                else pd.DataFrame()
+            )
+            report = replay_patterns(
+                daily_pack,
+                patterns=selected_patterns,
+                benchmark_df=benchmark_df,
+                warmup_days=warmup_days,
+                cost_bps=cost_bps,
+                allowed_regimes=allowed_regimes,
+                excluded_regimes=excluded_regimes,
+                max_overhead_pct=max_overhead_pct,
+            )
+            return 200, {
+                "schema_version": 1,
+                "generated_at": report.get("generated_at"),
+                "entry_mode": report.get("entry_mode"),
+                "cost_bps": report.get("cost_bps"),
+                "walk_forward_boundary_policy": report.get("walk_forward_boundary_policy"),
+                "regime_filter": report.get("regime_filter"),
+                "overhead_filter": report.get("overhead_filter"),
+                "graduation_rule": report.get("graduation_rule"),
+                "pack_summary": report.get("pack_summary"),
+                "universe_baseline": report.get("universe_baseline"),
+                "patterns": [
+                    {
+                        "pattern": item.get("pattern"),
+                        "display_name": item.get("display_name"),
+                        "family": item.get("family"),
+                        "mode": item.get("mode"),
+                        "total_signals": item.get("total_signals"),
+                        "untradable_share_pct": item.get("untradable_share_pct"),
+                        "horizons": item.get("horizons"),
+                        "graduation": item.get("graduation"),
+                        "stability": item.get("stability"),
+                        "walk_forward_regime_audit": item.get("walk_forward_regime_audit"),
+                    }
+                    for item in (report.get("patterns") or [])
+                ],
+            }
+        # /daily-report
+        include_ann = _bool_param(params, "announcements", False)
+        include_runs = _bool_param(params, "include_runs", True)
+        run_ids = safe_run_paths or None
+        expected_date = _single(params, "expected_trade_date") or None
+        allow_stale = _bool_param(params, "allow_stale_pack", True)
+        default_detail = _safe_detail_url(config.dashboard_url, fallback="../index.html")
+        detail_url = _safe_detail_url(_single(params, "detail_url") or default_detail, fallback=default_detail)
+        # Read-only HTTP GET never spends paid LLM credits by default.
+        ai_brief = "off"
+        ann_max = _int_param(params, "announcement_max_codes", 8, min_val=0, max_val=30)
+        strategy_runs = (
+            load_daily_report_runs(
+                config,
+                run_refs=run_ids,
+                trade_date=trade_date or daily_pack.trade_date,
+            )
+            if include_runs
+            else []
+        )
+        return 200, build_daily_report(
+            daily_pack,
+            trade_date=trade_date,
+            expected_trade_date=expected_date,
+            allow_stale_pack=allow_stale,
+            detail_url=detail_url,
+            strategy_runs=strategy_runs,
+            include_announcements=include_ann,
+            announcement_max_codes=ann_max,
+            announcement_cache_dir=(
+                config.llm_candidate_context_cache_dir
+                or (config.data_dir / "candidate_context_cache")
+            ),
+            ai_brief_mode=ai_brief,
+            config=config,
+        )
+    except (ValueError, IndexError, FileNotFoundError) as exc:
+        return 400, {"error": "invalid_request", "message": str(exc)}
 
 
 def build_html_response(
@@ -821,9 +845,9 @@ def build_screen_post_response(
     raw_market = body.get("market")
     if isinstance(raw_market, bool):
         return 400, {"error": "invalid_market", "message": f"Unsupported market: {raw_market!r}", "market": str(raw_market)}
-    market_raw = safe_text(raw_market) or "cn"
+    market_raw = safe_text(raw_market) or DEFAULT_MARKET
     try:
-        market_spec = get_market(market_raw)
+        market_spec = get_active_market(market_raw)
     except ValueError as exc:
         return 400, {"error": "invalid_market", "message": str(exc), "market": market_raw}
 
@@ -1178,11 +1202,7 @@ def _index_payload() -> dict[str, Any]:
             "/runs",
             "/report",
             "/doctor/data-sources",
-            "/doctor/radar",
-            "/market-stats",
             "/patterns",
-            "/patterns/scan",
-            "/patterns/replay",
             "/daily-report",
             "/daily-report.html",
             "/markets-digest",
@@ -1249,7 +1269,7 @@ def _validate_safe_run_file(run_ref: str, *, data_dir: Path) -> Path:
 
 
 def _find_strategy(config: Config, strategy_name: str) -> Any | None:
-    for item in list_strategies(config.strategies_dir):
+    for item in list_strategies(config.strategies_dir, markets=ACTIVE_MARKET_IDS):
         if item.name == strategy_name:
             return item
     return None

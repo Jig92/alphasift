@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="en" data-lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -865,7 +865,7 @@ footer {
         <span class="gh-full" data-i18n="nav_github">Star 开源项目</span>
         <span class="gh-short" aria-hidden="true">Star</span>
       </a>
-      <div class="lang-switch" id="lang-switch" role="group" aria-label="Language">
+      <div class="lang-switch" id="lang-switch" hidden role="group" aria-label="Language">
         <button type="button" data-lang="zh" aria-pressed="true">中</button>
         <button type="button" data-lang="en" aria-pressed="false">EN</button>
         <button type="button" data-lang="ja" aria-pressed="false">日</button>
@@ -2252,7 +2252,7 @@ const SECTOR_I18N = {
 };
 
 const state = {
-  lang: "zh",
+  lang: "en",
   theme: "dark",
   summary: null,
   patterns: null,
@@ -2778,21 +2778,8 @@ function setLang(lang) {
 }
 
 function initLang() {
-  let lang = "";
-  try {
-    lang = normalizeLang(new URLSearchParams(window.location.search).get("lang"));
-    if (!lang) lang = normalizeLang(localStorage.getItem("alphasift-lang"));
-  } catch (_) {}
-  if (!lang) lang = normalizeLang(navigator.language || "");
-  state.lang = SUPPORTED_LANGS.includes(lang) ? lang : "zh";
+  state.lang = "en";
   applyStaticI18n();
-  const sw = $("lang-switch");
-  if (sw) {
-    sw.addEventListener("click", (e) => {
-      const btn = e.target.closest("button");
-      if (btn && btn.dataset && btn.dataset.lang) setLang(btn.dataset.lang);
-    });
-  }
 }
 
 function initTheme() {

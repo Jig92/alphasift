@@ -4,7 +4,7 @@
   <img src="docs/assets/alphasift-logo.svg" alt="AlphaSift Logo" width="480">
 </a>
 
-[简体中文](README.md) | English | [日本語](README.ja.md)
+[Current US and India documentation](README.md)
 
 # 🔎 AlphaSift
 

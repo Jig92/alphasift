@@ -293,13 +293,13 @@ def test_missing_benchmark_exit_date_does_not_use_previous_close(next_open_run):
 
 def test_window_entry_mode_is_exposed_in_cli_json_and_text(next_open_run, monkeypatch, capsys):
     stock = _history((3, 10, 10, 10, 10), (4, 11, 11, 11, 11))
-    run, _, _ = next_open_run({"000001": stock})
+    run, _, _ = next_open_run({"AAPL": stock}, market="us")
 
     monkeypatch.setattr(sys, "argv", ["alphasift", "evaluate", run.run_id, "--window", "1", "--entry-mode", "next_open"])
     main()
     result = evaluation_from_dict(json.loads(capsys.readouterr().out))
     assert result.entry_mode == "next_open"
-    assert result.picks[0].status == "untradable_limit_up"
+    assert result.picks[0].status == "ok"
 
     args = ["alphasift", "evaluate-strategies", "--window", "1,2", "--entry-mode", "next_open"]
     monkeypatch.setattr(sys, "argv", [*args, "--json"])
@@ -307,14 +307,14 @@ def test_window_entry_mode_is_exposed_in_cli_json_and_text(next_open_run, monkey
     payload = json.loads(capsys.readouterr().out)
     assert payload["entry_mode"] == "next_open"
     for window in payload["strategy_summaries"][0]["window_summaries"]:
-        assert window["untradable_count"] == 1
-        assert window["untradable_share_pct"] == 100.0
+        assert window["untradable_count"] == 0
+        assert window["untradable_share_pct"] == 0.0
 
     monkeypatch.setattr(sys, "argv", [*args, "--explain"])
     main()
     summary = capsys.readouterr().out
     assert "entry_mode=next_open" in summary
-    assert "untradable=1 untradable_share=100.00%" in summary
+    assert "untradable=0 untradable_share=0.00%" in summary
 
 
 def test_one_price_limit_uses_raw_prices_across_post_entry_dividend(next_open_run):

@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "alphasift"
 version = "0.5.0"
-description = "Full-market stock discovery for AI agents: YAML strategies, optional LLM ranking, sector-diversified picks and T+N evaluation across CN, US, HK, JP, KR, TW and IN"
+description = "Stock screening for the US and India with YAML strategies, optional AI ranking, sector diversification, and T+N evaluation"
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]

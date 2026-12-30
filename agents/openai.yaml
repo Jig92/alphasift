@@ -1,7 +1,7 @@
 interface:
   display_name: "AlphaSift"
-  short_description: "Screen, score, and rank A-share stock ideas"
-  default_prompt: "Use $alphasift to list strategies or run an A-share screening strategy."
+  short_description: "Screen and rank US and Indian equities"
+  default_prompt: "Use $alphasift to list strategies or screen stocks in the US or India."
 
 policy:
   allow_implicit_invocation: true

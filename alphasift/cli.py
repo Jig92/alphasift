@@ -25,6 +25,7 @@ from alphasift.hotspot import (
 )
 from alphasift.industry import fetch_akshare_board_map, save_industry_map
 from alphasift.jsonutil import atomic_write_strict_json, atomic_write_text, dumps_strict_json, safe_int
+from alphasift.markets import ACTIVE_MARKET_IDS, ACTIVE_MARKETS, DEFAULT_MARKET, get_active_market
 from alphasift.normalize import safe_float as normalize_safe_float
 from alphasift.overview import build_overview
 from alphasift.performance_history import build_strategy_performance_summary
@@ -57,474 +58,478 @@ def main():
         level=logging.INFO,
         format="%(levelname)s %(name)s: %(message)s",
     )
-    parser = argparse.ArgumentParser(prog="alphasift", description="自动选股 Skill")
+    parser = argparse.ArgumentParser(prog="alphasift", description="Quantitative stock screening for the US and India")
     parser.add_argument("-V", "--version", action="version", version=f"%(prog)s {__version__}")
     parser.add_argument(
         "--env-file",
         action="append",
         default=None,
-        help="加载额外 .env 文件，可重复；用于复用 daily_stock_analysis/daily_ai_assistant 配置",
+        help="Load an additional environment file. May be repeated.",
     )
     sub = parser.add_subparsers(dest="command")
 
     # screen
-    sp = sub.add_parser("screen", help="执行选股")
-    sp.add_argument("strategy", help="策略名称")
+    sp = sub.add_parser("screen", help="Screen stocks")
+    sp.add_argument("strategy", help="Strategy name")
     sp.add_argument(
-        "--market", default="cn",
-        help="市场：cn（A 股）、us、hk、jp、kr、tw、in；非 A 股通过 Yahoo 筛选器获取快照",
+        "--market", default=DEFAULT_MARKET,
+        help="Market ID (us or in). Defaults to us.",
     )
     sp.add_argument("--max-output", type=int, default=None)
-    sp.add_argument("--no-llm", action="store_true", help="不使用 LLM 排序")
+    sp.add_argument("--no-llm", action="store_true", help="Use deterministic ranking without an LLM")
     sp.add_argument(
         "--context",
         default=None,
-        help="传给 LLM 的市场/新闻/主题上下文，不参与硬筛，只用于候选相对排序",
+        help="Market, news, or theme context for LLM ranking",
     )
     sp.add_argument(
         "--context-file",
         action="append",
         default=None,
-        help="追加传给 LLM 的上下文文本文件，可重复",
+        help="Add an LLM context file. May be repeated.",
     )
     sp.add_argument(
         "--candidate-context-file",
         action="append",
         default=None,
-        help="追加候选级上下文 CSV/JSON/JSONL，需包含 code，可含 news/announcement/fund_flow/text 等列",
+        help="Add candidate context from CSV, JSON, or JSONL. Requires a code column.",
     )
     sp.add_argument(
         "--collect-candidate-context",
         action="store_true",
-        help="对送入 LLM 的 Top K 候选抓取新闻/公告/资金流线索，默认关闭",
+        help="Collect news, filings, and fund-flow clues for shortlisted LLM candidates. Off by default.",
     )
     sp.add_argument(
         "--candidate-context-max-candidates",
         type=int,
         default=None,
-        help="最多对前 N 个 LLM 候选抓取外部线索",
+        help="Maximum LLM candidates to enrich with external context",
     )
     sp.add_argument(
         "--candidate-context-provider",
         action="append",
         default=None,
-        help="候选级抓取来源：news、announcement、fund_flow；可重复或逗号分隔",
+        help="Candidate context providers: news, announcement, or fund_flow. Repeat or use a comma-separated list.",
     )
     sp.add_argument(
         "--industry-map-file",
         action="append",
         default=None,
-        help="追加 code->industry/concepts 映射 CSV/JSON/JSONL，可重复",
+        help="Add a symbol-to-industry or concepts mapping file in CSV, JSON, or JSONL. May be repeated.",
     )
     sp.add_argument(
         "--industry-provider",
         default=None,
-        help="可选行业/概念映射 provider，例如 akshare；默认读取 INDUSTRY_PROVIDER",
+        help="Industry mapping provider. Defaults to INDUSTRY_PROVIDER.",
     )
     sp.add_argument(
         "--post-analyzer",
         action="append",
         default=None,
-        help="追加 L3 后置分析器：scorecard、dsa、external_http；可重复或逗号分隔",
+        help="Add scorecard, dsa, or external_http post-analysis. Repeat or use a comma-separated list.",
     )
     sp.add_argument(
         "--no-post-analysis",
         action="store_true",
-        help="关闭默认 L3 后置评分器和其他后置分析器",
+        help="Disable post-analysis and scorecards",
     )
     sp.add_argument(
         "--post-analysis-max-picks",
         type=int,
         default=None,
-        help="最多对前 N 只候选运行 L3 后置分析器",
+        help="Maximum candidates for post-analysis",
     )
-    sp.add_argument("--deep-analysis", action="store_true", help="兼容参数：等同启用 --post-analyzer dsa")
+    sp.add_argument("--deep-analysis", action="store_true", help="Alias for --post-analyzer dsa")
     sp.add_argument(
         "--deep-analysis-max-picks",
         type=int,
         default=None,
-        help="最多对前 N 只候选调用 DSA（默认使用环境变量或 3）",
+        help="Maximum candidates for DSA (environment setting or 3 by default)",
     )
     sp.add_argument(
         "--daily-enrich",
         dest="daily_enrich",
         action="store_true",
         default=None,
-        help="对 L1 后的 Top N 候选补充日 K 特征",
+        help="Enrich shortlisted candidates with daily chart features",
     )
     sp.add_argument(
         "--no-daily-enrich",
         dest="daily_enrich",
         action="store_false",
-        help="即使环境变量开启也不做可选日 K 增强；策略必需的日 K 过滤仍会执行",
+        help="Skip optional daily chart enrichment. Required strategy filters still run.",
     )
     sp.add_argument(
         "--daily-enrich-max-candidates",
         type=int,
         default=None,
-        help="日 K 增强最多处理的候选数",
+        help="Maximum candidates for daily chart enrichment",
     )
-    sp.add_argument("--explain-filters", action="store_true", help="输出 hard filter waterfall 诊断")
-    sp.add_argument("--save-run", action="store_true", help="保存本次运行到 ALPHASIFT_DATA_DIR/runs")
-    sp.add_argument("--output", default=None, help="额外写出结果到指定路径")
-    sp.add_argument("--jsonl", action="store_true", help="以 JSONL 输出")
-    sp.add_argument("--explain", action="store_true", help="输出紧凑可读摘要")
+    sp.add_argument("--explain-filters", action="store_true", help="Show how many candidates each filter rejected")
+    sp.add_argument("--save-run", action="store_true", help="Save this run under ALPHASIFT_DATA_DIR/runs")
+    sp.add_argument("--output", default=None, help="Also write results to this path")
+    sp.add_argument("--jsonl", action="store_true", help="Output JSON Lines")
+    sp.add_argument("--explain", action="store_true", help="Show a readable summary")
 
     # markets
-    mkp = sub.add_parser("markets", help="列出支持的多市场元数据与交易时段规范")
-    mkp.add_argument("--market", default=None, help="只查看单个市场规范（cn/us/hk/jp/kr/tw/in）")
-    mkp.add_argument("--json", action="store_true", help="以 JSON 输出市场规范元数据")
+    mkp = sub.add_parser("markets", help="List market metadata and trading hours")
+    mkp.add_argument("--market", default=None, help="Show a single market (us or in)")
+    mkp.add_argument("--json", action="store_true", help="Output market metadata as JSON")
 
     # strategies
-    stp = sub.add_parser("strategies", help="列出可用策略")
-    stp.add_argument("--json", action="store_true", help="以 JSON 输出完整策略目录元数据")
-    stp.add_argument("--explain", action="store_true", help="输出包含数据依赖和主要因子的可读策略目录")
-    stp.add_argument("--compare", nargs=2, metavar=("BASE", "TARGET"), help="对比两套策略的风格、依赖、硬筛和权重")
-    stp.add_argument("--templates", action="store_true", help="列出可复用的策略编写模板")
-    stp.add_argument("--template", default=None, help="输出指定策略模板 YAML")
-    stp.add_argument("--risk-profile", default=None, help="按风险风格匹配：defensive / balanced / aggressive")
-    stp.add_argument("--holding-period", default=None, help="按持有周期匹配：short_term / swing / watchlist")
-    stp.add_argument("--execution-style", default=None, help="按执行风格匹配，例如 mean_reversion / breakout")
-    stp.add_argument("--market-regime", action="append", default=None, help="按行情环境匹配，可重复或逗号分隔")
-    stp.add_argument("--capital-profile", default=None, help="按流动性/容量风格匹配")
-    stp.add_argument("--data-requirement", action="append", default=None, help="按数据依赖匹配，可重复或逗号分隔")
-    stp.add_argument("--tag", action="append", default=None, help="按策略标签匹配，可重复或逗号分隔")
-    stp.add_argument("--category", default=None, help="按策略分类匹配")
+    stp = sub.add_parser("strategies", help="List available strategies")
+    stp.add_argument("--json", action="store_true", help="Output the strategy catalog as JSON")
+    stp.add_argument("--explain", action="store_true", help="Show strategy dependencies and major factors")
+    stp.add_argument("--compare", nargs=2, metavar=("BASE", "TARGET"), help="Compare style, dependencies, filters, and weights for two strategies")
+    stp.add_argument("--templates", action="store_true", help="List reusable strategy templates")
+    stp.add_argument("--template", default=None, help="Print the selected strategy template as YAML")
+    stp.add_argument("--risk-profile", default=None, help="Match defensive, balanced, or aggressive strategies")
+    stp.add_argument("--holding-period", default=None, help="Match short_term, swing, or watchlist strategies")
+    stp.add_argument("--execution-style", default=None, help="Match an execution style such as mean_reversion or breakout")
+    stp.add_argument("--market-regime", action="append", default=None, help="Match market regimes. Repeat or use a comma-separated list.")
+    stp.add_argument("--capital-profile", default=None, help="Match liquidity or capacity profile")
+    stp.add_argument("--data-requirement", action="append", default=None, help="Match data requirements. Repeat or use a comma-separated list.")
+    stp.add_argument("--tag", action="append", default=None, help="Match strategy tags. Repeat or use a comma-separated list.")
+    stp.add_argument("--category", default=None, help="Match a strategy category")
     stp.add_argument(
         "--daily-required",
         choices=["any", "true", "false"],
         default="any",
-        help="按是否依赖日 K 特征匹配",
+        help="Filter by whether daily chart features are required",
     )
-    stp.add_argument("--strict", action="store_true", help="只返回满足全部匹配条件的策略")
-    stp.add_argument("--limit", type=int, default=None, help="最多返回 N 个策略匹配结果")
+    stp.add_argument("--strict", action="store_true", help="Return only strategies matching every criterion")
+    stp.add_argument("--limit", type=int, default=None, help="Maximum strategy matches")
 
     # evaluate
-    ep = sub.add_parser("evaluate", help="用最新快照评估已保存的选股结果")
-    ep.add_argument("run", help="run_id 或保存的 run JSON 文件路径")
-    ep.add_argument("--save", action="store_true", help="保存评估结果到 ALPHASIFT_DATA_DIR/evaluations")
-    ep.add_argument("--output", default=None, help="额外写出评估结果到指定路径")
-    ep.add_argument("--jsonl", action="store_true", help="以 JSONL 输出")
-    ep.add_argument("--explain", action="store_true", help="输出紧凑可读摘要")
-    ep.add_argument("--cost-bps", type=float, default=None, help="评估收益扣除的往返成本，单位 bps")
-    ep.add_argument("--follow-through-pct", type=float, default=None, help="突破延续判定的最低收益百分比")
-    ep.add_argument("--failed-breakout-pct", type=float, default=None, help="突破失败判定的最高收益百分比")
-    ep.add_argument("--with-price-path", action="store_true", help="额外抓取日 K 路径，计算最大回撤和最大浮盈")
-    ep.add_argument("--price-path-lookback-days", type=int, default=None, help="价格路径日 K 回看天数")
-    ep.add_argument("--window", type=int, help="单个 T+N 交易日窗口，例如 5")
+    ep = sub.add_parser("evaluate", help="Evaluate a saved run against the latest snapshot")
+    ep.add_argument("run", help="Run ID or path to a saved run JSON file")
+    ep.add_argument("--save", action="store_true", help="Save results under ALPHASIFT_DATA_DIR/evaluations")
+    ep.add_argument("--output", default=None, help="Also write evaluation results to this path")
+    ep.add_argument("--jsonl", action="store_true", help="Output JSON Lines")
+    ep.add_argument("--explain", action="store_true", help="Show a readable summary")
+    ep.add_argument("--cost-bps", type=float, default=None, help="Round-trip trading cost in basis points")
+    ep.add_argument("--follow-through-pct", type=float, default=None, help="Minimum return percentage for breakout follow-through")
+    ep.add_argument("--failed-breakout-pct", type=float, default=None, help="Maximum return percentage for a failed breakout")
+    ep.add_argument("--with-price-path", action="store_true", help="Load daily prices to compute drawdown and maximum gain")
+    ep.add_argument("--price-path-lookback-days", type=int, default=None, help="Lookback in trading days for the price path")
+    ep.add_argument("--window", type=int, help="Evaluation horizon in trading days, for example 5")
 
     # evaluate-batch
-    ebp = sub.add_parser("evaluate-batch", help="批量评估最近保存的选股结果并按策略聚合")
-    ebp.add_argument("--limit", type=int, default=20, help="最多评估最近 N 个 run")
-    ebp.add_argument("--strategy", default=None, help="只评估指定策略")
-    ebp.add_argument("--market", default="cn", help="只评估指定市场的 run（cn / us / hk / jp / kr / tw / in），批量共用一个快照，市场必须一致")
-    ebp.add_argument("--output", default=None, help="额外写出批量评估 JSON 到指定路径")
-    ebp.add_argument("--json", action="store_true", help="以 JSON 输出")
-    ebp.add_argument("--explain", action="store_true", help="输出紧凑可读摘要")
-    ebp.add_argument("--cost-bps", type=float, default=None, help="评估收益扣除的往返成本，单位 bps")
-    ebp.add_argument("--follow-through-pct", type=float, default=None, help="突破延续判定的最低收益百分比")
-    ebp.add_argument("--failed-breakout-pct", type=float, default=None, help="突破失败判定的最高收益百分比")
-    ebp.add_argument("--with-price-path", action="store_true", help="额外抓取日 K 路径，计算最大回撤和最大浮盈")
-    ebp.add_argument("--price-path-lookback-days", type=int, default=None, help="价格路径日 K 回看天数")
-    ebp.add_argument("--failure-samples", type=int, default=5, help="失败样本复盘最多展示 N 条，0 表示只输出聚合")
+    ebp = sub.add_parser("evaluate-batch", help="Evaluate recent saved runs and group results by strategy")
+    ebp.add_argument("--limit", type=int, default=20, help="Maximum recent runs to evaluate")
+    ebp.add_argument("--strategy", default=None, help="Evaluate only this strategy")
+    ebp.add_argument("--market", default=DEFAULT_MARKET, help="Evaluate runs for one market (us or in). Defaults to us.")
+    ebp.add_argument("--output", default=None, help="Write batch evaluation JSON to this path")
+    ebp.add_argument("--json", action="store_true", help="Output JSON")
+    ebp.add_argument("--explain", action="store_true", help="Show a readable summary")
+    ebp.add_argument("--cost-bps", type=float, default=None, help="Round-trip trading cost in basis points")
+    ebp.add_argument("--follow-through-pct", type=float, default=None, help="Minimum return percentage for breakout follow-through")
+    ebp.add_argument("--failed-breakout-pct", type=float, default=None, help="Maximum return percentage for a failed breakout")
+    ebp.add_argument("--with-price-path", action="store_true", help="Load daily prices to compute drawdown and maximum gain")
+    ebp.add_argument("--price-path-lookback-days", type=int, default=None, help="Lookback in trading days for the price path")
+    ebp.add_argument("--failure-samples", type=int, default=5, help="Maximum failure examples. Use 0 for aggregates only.")
 
     # performance
-    pp = sub.add_parser("performance", help="汇总已保存 evaluation 的策略后验表现")
-    pp.add_argument("--limit", type=int, default=100, help="最多读取最近 N 个已保存 evaluation")
-    pp.add_argument("--strategy", default=None, help="只汇总指定策略")
-    pp.add_argument("--json", action="store_true", help="以 JSON 输出")
-    pp.add_argument("--explain", action="store_true", help="输出紧凑可读摘要")
+    pp = sub.add_parser("performance", help="Summarize saved evaluations")
+    pp.add_argument("--limit", type=int, default=100, help="Maximum recent saved evaluations to read")
+    pp.add_argument("--strategy", default=None, help="Summarize only this strategy")
+    pp.add_argument("--json", action="store_true", help="Output JSON")
+    pp.add_argument("--explain", action="store_true", help="Show a readable summary")
 
     # evaluate-strategies
-    esp = sub.add_parser("evaluate-strategies", help="生成策略级评估 summary")
-    esp.add_argument("--limit", type=int, default=20, help="最多评估最近 N 个 run")
-    esp.add_argument("--strategy", default=None, help="只评估指定策略")
-    esp.add_argument("--market", default="cn", help="只评估指定市场的 run（cn / us / hk / jp / kr / tw / in），批量共用一个快照，市场必须一致")
-    esp.add_argument("--output", default=None, help="额外写出策略评估 JSON 到指定路径")
-    esp.add_argument("--json", action="store_true", help="以 JSON 输出")
-    esp.add_argument("--explain", action="store_true", help="输出紧凑可读摘要")
-    esp.add_argument("--cost-bps", type=float, default=None, help="评估收益扣除的往返成本，单位 bps")
-    esp.add_argument("--follow-through-pct", type=float, default=None, help="突破延续判定的最低收益百分比")
-    esp.add_argument("--failed-breakout-pct", type=float, default=None, help="突破失败判定的最高收益百分比")
-    esp.add_argument("--with-price-path", action="store_true", help="额外抓取日 K 路径，计算最大回撤和最大浮盈")
-    esp.add_argument("--price-path-lookback-days", type=int, default=None, help="价格路径日 K 回看天数")
-    esp.add_argument("--failure-samples", type=int, default=5, help="失败样本复盘最多展示 N 条，0 表示只输出聚合")
+    esp = sub.add_parser("evaluate-strategies", help="Summarize evaluations by strategy")
+    esp.add_argument("--limit", type=int, default=20, help="Maximum recent runs to evaluate")
+    esp.add_argument("--strategy", default=None, help="Evaluate only this strategy")
+    esp.add_argument("--market", default=DEFAULT_MARKET, help="Evaluate runs for one market (us or in). Defaults to us.")
+    esp.add_argument("--output", default=None, help="Write strategy evaluation JSON to this path")
+    esp.add_argument("--json", action="store_true", help="Output JSON")
+    esp.add_argument("--explain", action="store_true", help="Show a readable summary")
+    esp.add_argument("--cost-bps", type=float, default=None, help="Round-trip trading cost in basis points")
+    esp.add_argument("--follow-through-pct", type=float, default=None, help="Minimum return percentage for breakout follow-through")
+    esp.add_argument("--failed-breakout-pct", type=float, default=None, help="Maximum return percentage for a failed breakout")
+    esp.add_argument("--with-price-path", action="store_true", help="Load daily prices to compute drawdown and maximum gain")
+    esp.add_argument("--price-path-lookback-days", type=int, default=None, help="Lookback in trading days for the price path")
+    esp.add_argument("--failure-samples", type=int, default=5, help="Maximum failure examples. Use 0 for aggregates only.")
     esp.add_argument(
         "--window",
         default=None,
         help=(
-            "逗号分隔的 T+N 交易日窗口，例如 5,10,20：按截止日后第 N 根日 K 收盘计算收益，"
-            "并与所在市场基准指数同期收益对比；未满 N 日的记为 pending。和 --price-path-lookback-days 互斥"
+            "Comma-separated trading-day horizons, for example 5,10,20. Compare returns with the market benchmark. Incomplete horizons are pending. Incompatible with --price-path-lookback-days."
         ),
     )
     for command in (ep, esp):
         command.add_argument(
             "--entry-mode", choices=("close", "next_open"), default="close",
-            help="T+N 入场价：close 为截止日收盘（默认），next_open 为之后首根日 K 的开盘价",
+            help="Entry price for T+N: close (default) or next_open",
         )
 
     # runs
-    rp = sub.add_parser("runs", help="列出已保存的运行")
+    rp = sub.add_parser("runs", help="List saved runs")
     rp.add_argument("--limit", type=int, default=20)
-    rp.add_argument("--strategy", default=None, help="只列出指定策略的运行")
-    rp.add_argument("--json", action="store_true", help="以 JSON 输出完整运行元数据")
+    rp.add_argument("--strategy", default=None, help="List runs for this strategy")
+    rp.add_argument("--json", action="store_true", help="Output saved run metadata as JSON")
 
     # overview
-    op = sub.add_parser("overview", help="输出 UI/agent 总览：策略、数据源健康和最近运行")
-    op.add_argument("--strategy", default=None, help="聚焦指定策略，同时过滤最近运行")
-    op.add_argument("--runs-limit", type=int, default=5, help="最近运行最多返回 N 条")
-    op.add_argument("--live-data-check", action="store_true", help="执行真实数据源 smoke check；默认只读健康状态")
-    op.add_argument("--risk-profile", default=None, help="推荐策略风险风格：defensive / balanced / aggressive")
-    op.add_argument("--holding-period", default=None, help="推荐策略持有周期：short_term / swing / watchlist")
-    op.add_argument("--execution-style", default=None, help="推荐策略执行风格，例如 mean_reversion / breakout")
-    op.add_argument("--market-regime", action="append", default=None, help="推荐策略行情环境，可重复或逗号分隔")
-    op.add_argument("--capital-profile", default=None, help="推荐策略流动性/容量风格")
-    op.add_argument("--data-requirement", action="append", default=None, help="推荐策略数据依赖，可重复或逗号分隔")
-    op.add_argument("--tag", action="append", default=None, help="推荐策略标签，可重复或逗号分隔")
-    op.add_argument("--category", default=None, help="推荐策略分类")
+    op = sub.add_parser("overview", help="Show strategies, source health, and recent runs")
+    op.add_argument("--strategy", default=None, help="Focus the overview and recent runs on this strategy")
+    op.add_argument("--runs-limit", type=int, default=5, help="Maximum recent runs to return")
+    op.add_argument("--live-data-check", action="store_true", help="Check live sources. By default, report cached source health.")
+    op.add_argument("--risk-profile", default=None, help="Match defensive, balanced, or aggressive strategies")
+    op.add_argument("--holding-period", default=None, help="Match short_term, swing, or watchlist strategies")
+    op.add_argument("--execution-style", default=None, help="Match an execution style such as mean_reversion or breakout")
+    op.add_argument("--market-regime", action="append", default=None, help="Match market regimes. Repeat or use a comma-separated list.")
+    op.add_argument("--capital-profile", default=None, help="Match liquidity or capacity profile")
+    op.add_argument("--data-requirement", action="append", default=None, help="Match data requirements. Repeat or use a comma-separated list.")
+    op.add_argument("--tag", action="append", default=None, help="Match strategy tags. Repeat or use a comma-separated list.")
+    op.add_argument("--category", default=None, help="Match a strategy category")
     op.add_argument(
         "--daily-required",
         choices=["any", "true", "false"],
         default="any",
-        help="按是否依赖日 K 特征推荐策略",
+        help="Match strategies by daily chart requirements",
     )
-    op.add_argument("--strict", action="store_true", help="只推荐满足全部策略偏好的候选")
-    op.add_argument("--match-limit", type=int, default=5, help="最多返回 N 个策略推荐")
-    op.add_argument("--output", default=None, help="额外写出 overview JSON")
-    op.add_argument("--json", action="store_true", help="以 JSON 输出")
-    op.add_argument("--explain", action="store_true", help="输出紧凑可读摘要")
+    op.add_argument("--strict", action="store_true", help="Require every strategy criterion to match")
+    op.add_argument("--match-limit", type=int, default=5, help="Maximum strategy recommendations")
+    op.add_argument("--output", default=None, help="Also write overview JSON to this path")
+    op.add_argument("--json", action="store_true", help="Output JSON")
+    op.add_argument("--explain", action="store_true", help="Show a readable summary")
 
     # serve
-    svp = sub.add_parser("serve", help="启动本地交互式工作台与只读 JSON API")
-    svp.add_argument("--host", default="127.0.0.1", help="监听地址，默认 127.0.0.1")
-    svp.add_argument("--port", type=int, default=8765, help="监听端口，默认 8765")
+    svp = sub.add_parser("serve", help="Start the local Workbench and JSON API")
+    svp.add_argument("--host", default="127.0.0.1", help="Bind address (default: 127.0.0.1)")
+    svp.add_argument("--port", type=int, default=8765, help="Listen port (default: 8765)")
 
     # ui
-    uip = sub.add_parser("ui", help="一键启动本地交互式量化选股工作台（默认自动打开浏览器）")
-    uip.add_argument("--host", default="127.0.0.1", help="监听地址，默认 127.0.0.1")
-    uip.add_argument("--port", type=int, default=8765, help="监听端口，默认 8765")
-    uip.add_argument("--no-open", action="store_true", help="启动服务但不自动打开浏览器")
+    uip = sub.add_parser("ui", help="Start the local Workbench and open it in a browser")
+    uip.add_argument("--host", default="127.0.0.1", help="Bind address (default: 127.0.0.1)")
+    uip.add_argument("--port", type=int, default=8765, help="Listen port (default: 8765)")
+    uip.add_argument("--no-open", action="store_true", help="Start the server without opening a browser")
 
     # mcp
-    sub.add_parser("mcp", help="启动零依赖 STDIO MCP 服务器（供 Claude Code / Cursor / Codex / OpenClaw 调用）")
+    sub.add_parser("mcp", help="Start the stdio MCP server")
 
     # report
-    rep = sub.add_parser("report", help="把已保存运行生成为 Markdown/JSON 报告")
-    rep.add_argument("run", help="run_id 或保存的 run JSON 文件路径")
-    rep.add_argument("--output", default=None, help="写出报告路径；默认打印到 stdout")
-    rep.add_argument("--json", action="store_true", help="输出 UI/agent 可消费的 JSON payload")
-    rep.add_argument("--max-picks", type=int, default=10, help="报告中最多展示前 N 只候选")
-    rep.add_argument("--evaluate", action="store_true", help="生成报告前附带最新 T+N 评估")
-    rep.add_argument("--cost-bps", type=float, default=None, help="评估收益扣除的往返成本，单位 bps")
-    rep.add_argument("--follow-through-pct", type=float, default=None, help="突破延续判定的最低收益百分比")
-    rep.add_argument("--failed-breakout-pct", type=float, default=None, help="突破失败判定的最高收益百分比")
-    rep.add_argument("--with-price-path", action="store_true", help="附带评估时抓取日 K 路径")
-    rep.add_argument("--price-path-lookback-days", type=int, default=None, help="价格路径日 K 回看天数")
+    rep = sub.add_parser("report", help="Render a saved run as Markdown or JSON")
+    rep.add_argument("run", help="Run ID or path to a saved run JSON file")
+    rep.add_argument("--output", default=None, help="Write the report to this path (default: stdout)")
+    rep.add_argument("--json", action="store_true", help="Output JSON for UI and agent clients")
+    rep.add_argument("--max-picks", type=int, default=10, help="Maximum candidates to show in the report")
+    rep.add_argument("--evaluate", action="store_true", help="Include an updated evaluation")
+    rep.add_argument("--cost-bps", type=float, default=None, help="Round-trip trading cost in basis points")
+    rep.add_argument("--follow-through-pct", type=float, default=None, help="Minimum return percentage for breakout follow-through")
+    rep.add_argument("--failed-breakout-pct", type=float, default=None, help="Maximum return percentage for a failed breakout")
+    rep.add_argument("--with-price-path", action="store_true", help="Fetch daily prices when evaluating")
+    rep.add_argument("--price-path-lookback-days", type=int, default=None, help="Lookback in trading days for the price path")
 
     # industry-cache
-    icp = sub.add_parser("industry-cache", help="刷新行业/概念映射缓存文件")
-    icp.add_argument("--provider", default="akshare", choices=["akshare"], help="行业/概念 provider")
-    icp.add_argument("--max-boards", type=int, default=80, help="最多抓取行业和概念板块数")
-    icp.add_argument("--output", default="data/industry_map.csv", help="输出 CSV/JSON 路径")
-    icp.add_argument("--explain", action="store_true", help="输出紧凑摘要")
+    icp = sub.add_parser("industry-cache", help="Refresh the industry and concepts mapping cache")
+    icp.add_argument("--provider", default="akshare", choices=["akshare"], help="Industry and concepts provider")
+    icp.add_argument("--max-boards", type=int, default=80, help="Maximum industries and concepts to fetch")
+    icp.add_argument("--output", default="data/industry_map.csv", help="Output CSV or JSON path")
+    icp.add_argument("--explain", action="store_true", help="Show a readable summary")
 
     # hotspots
-    hp = sub.add_parser("hotspots", help="发现并排序热点概念/行业")
-    hp.add_argument("--top", type=int, default=20, help="输出前 N 个热点")
-    hp.add_argument("--provider", default="akshare", help="热点 provider：akshare 或 none")
-    hp.add_argument("--max-boards", type=int, default=80, help="每类最多读取 N 个板块")
-    hp.add_argument("--history-path", default=None, help="读取热点 history JSONL 并回填趋势")
-    hp.add_argument("--fallback-cache", default=None, help="live provider 失败/无数据时读取 last-good 热点缓存")
-    hp.add_argument("--output", default=None, help="额外写出热点 JSON")
-    hp.add_argument("--explain", action="store_true", help="输出紧凑摘要")
+    hp = sub.add_parser("hotspots", help="Find and rank industry and theme hotspots")
+    hp.add_argument("--top", type=int, default=20, help="Maximum hotspots to show")
+    hp.add_argument("--provider", default="akshare", help="Hotspot provider (akshare or none)")
+    hp.add_argument("--max-boards", type=int, default=80, help="Maximum groups to read per category")
+    hp.add_argument("--history-path", default=None, help="Load historical trends from JSON Lines")
+    hp.add_argument("--fallback-cache", default=None, help="Fall back to the most recent usable hotspot cache")
+    hp.add_argument("--output", default=None, help="Also write hotspot JSON")
+    hp.add_argument("--explain", action="store_true", help="Show a readable summary")
 
-    hdp = sub.add_parser("hotspot", help="查看单个热点详情")
-    hdp.add_argument("topic", help="热点/概念/行业名称")
-    hdp.add_argument("--provider", default="akshare", help="热点 provider：akshare 或 none")
-    hdp.add_argument("--top-stocks", type=int, default=10, help="输出前 N 只热点成分股")
-    hdp.add_argument("--history-path", default=None, help="读取热点 history JSONL 并回填趋势")
-    hdp.add_argument("--fallback-cache", default=None, help="live provider 失败/无数据时读取 last-good 热点缓存")
-    hdp.add_argument("--timeline", action="store_true", help="加载并展示热点时间线")
-    hdp.add_argument("--timeline-path", default=None, help="热点时间线 JSONL")
-    hdp.add_argument("--output", default=None, help="额外写出详情 JSON")
-    hdp.add_argument("--explain", action="store_true", help="输出紧凑摘要")
+    hdp = sub.add_parser("hotspot", help="Show one hotspot in detail")
+    hdp.add_argument("topic", help="Hotspot, theme, or industry name")
+    hdp.add_argument("--provider", default="akshare", help="Hotspot provider (akshare or none)")
+    hdp.add_argument("--top-stocks", type=int, default=10, help="Maximum hotspot constituents to show")
+    hdp.add_argument("--history-path", default=None, help="Load historical trends from JSON Lines")
+    hdp.add_argument("--fallback-cache", default=None, help="Fall back to the most recent usable hotspot cache")
+    hdp.add_argument("--timeline", action="store_true", help="Include the hotspot timeline")
+    hdp.add_argument("--timeline-path", default=None, help="Path to the hotspot timeline JSON Lines file")
+    hdp.add_argument("--output", default=None, help="Also write detail JSON")
+    hdp.add_argument("--explain", action="store_true", help="Show a readable summary")
 
-    hcp = sub.add_parser("hotspot-cache", help="刷新热点排行缓存并追加 history")
-    hcp.add_argument("--top", type=int, default=20, help="缓存前 N 个热点")
-    hcp.add_argument("--provider", default="akshare", help="热点 provider：akshare 或 none")
-    hcp.add_argument("--max-boards", type=int, default=80, help="每类最多读取 N 个板块")
-    hcp.add_argument("--history-path", default="data/hotspot.history.jsonl", help="追加写入 history JSONL")
-    hcp.add_argument("--output", default="data/hotspots.json", help="输出热点 JSON")
-    hcp.add_argument("--explain", action="store_true", help="输出紧凑摘要")
+    hcp = sub.add_parser("hotspot-cache", help="Refresh the hotspot cache and append history")
+    hcp.add_argument("--top", type=int, default=20, help="Maximum hotspots to cache")
+    hcp.add_argument("--provider", default="akshare", help="Hotspot provider (akshare or none)")
+    hcp.add_argument("--max-boards", type=int, default=80, help="Maximum groups to read per category")
+    hcp.add_argument("--history-path", default="data/hotspot.history.jsonl", help="Append historical records to this JSON Lines file")
+    hcp.add_argument("--output", default="data/hotspots.json", help="Write hotspot JSON")
+    hcp.add_argument("--explain", action="store_true", help="Show a readable summary")
 
     # audit
-    ap = sub.add_parser("audit", help="评估项目能力、策略配置覆盖和已知短板")
-    ap.add_argument("--json", action="store_true", help="以 JSON 输出")
+    ap = sub.add_parser("audit", help="Audit project capabilities and strategy coverage")
+    ap.add_argument("--json", action="store_true", help="Output JSON")
 
     # doctor
-    dp = sub.add_parser("doctor", help="诊断运行环境和数据源")
+    dp = sub.add_parser("doctor", help="Check the runtime environment and data sources")
     doctor_sub = dp.add_subparsers(dest="doctor_command")
-    dsp = doctor_sub.add_parser("data-sources", help="诊断 snapshot / daily 数据源状态")
-    dsp.add_argument("--snapshot-source", action="append", default=None, help="snapshot 来源，可重复或逗号分隔")
-    dsp.add_argument("--daily-source", default=None, help="daily K 来源，默认使用 DAILY_SOURCE/config")
-    dsp.add_argument("--daily-code", default="000001", help="daily K smoke test 股票代码，默认 000001；非 A 股默认用该市场的代表性股票")
+    dsp = doctor_sub.add_parser("data-sources", help="Check snapshot and daily price sources")
+    dsp.add_argument("--snapshot-source", action="append", default=None, help="Snapshot sources. Repeat or use a comma-separated list.")
+    dsp.add_argument("--daily-source", default=None, help="Daily price source. Defaults to DAILY_SOURCE.")
+    dsp.add_argument("--daily-code", default="000001", help="Symbol for the daily price smoke test. Defaults to a representative listing.")
     dsp.add_argument(
         "--market", default=None,
-        help="诊断的市场：cn / us / hk / jp / kr / tw / in；默认 cn，若 --strategy 不支持 cn 则取其第一个市场",
+        help="Market to check (us or in). Defaults to the strategy market or us.",
     )
-    dsp.add_argument("--strategy", default=None, help="按指定策略的必需 snapshot/daily 字段做数据源预检")
-    dsp.add_argument("--all-strategies", action="store_true", help="按所有策略的字段并集做数据源覆盖矩阵")
-    dsp.add_argument("--compare-snapshot-sources", action="store_true", help="逐个检查 snapshot 源字段覆盖和代码交集")
-    dsp.add_argument("--no-live", action="store_true", help="只输出配置和内存 health，不发起网络取数")
-    dsp.add_argument("--no-daily", action="store_true", help="跳过 daily K smoke test")
-    dsp.add_argument("--output", default=None, help="额外写出 JSON 诊断报告")
-    dsp.add_argument("--json", action="store_true", help="以 JSON 输出")
-    dsp.add_argument("--explain", action="store_true", help="输出紧凑可读摘要")
-    drp = doctor_sub.add_parser("dsa-readiness", help="诊断可选 DSA 分析服务可用性")
-    drp.add_argument("--api-url", default=None, help="DSA base URL 或 analyze endpoint；默认读取 DSA_API_URL")
-    drp.add_argument("--timeout-sec", type=float, default=5.0, help="readiness probe 超时秒数")
-    drp.add_argument("--output", default=None, help="额外写出 JSON 诊断报告")
-    drp.add_argument("--json", action="store_true", help="以 JSON 输出")
-    drp.add_argument("--explain", action="store_true", help="输出紧凑可读摘要")
-    rdp = doctor_sub.add_parser("radar", help="检查 A 股日线包、形态模板、AI 赛道与 IM 推送就绪状态")
-    rdp.add_argument("--pack-dir", default=None, help="A 股日线包目录，默认读取 ALPHASIFT_PACK_DIR")
-    rdp.add_argument("--trade-date", default=None, help="预期交易日 YYYY-MM-DD")
-    rdp.add_argument("--json", action="store_true", help="以 JSON 输出")
-    rdp.add_argument("--explain", action="store_true", help="输出紧凑可读摘要")
-    rdp.add_argument("--strict-pack", action="store_true", help="若日线包无效或为空则以非零退出码失败")
-    rdp.add_argument("--require-fresh", action="store_true", help="若日线包未达到预期交易日则以非零退出码失败")
+    dsp.add_argument("--strategy", default=None, help="Check source coverage for the selected strategy")
+    dsp.add_argument("--all-strategies", action="store_true", help="Check source coverage for all eligible strategies")
+    dsp.add_argument("--compare-snapshot-sources", action="store_true", help="Compare field coverage and symbols across snapshot sources")
+    dsp.add_argument("--no-live", action="store_true", help="Report configuration and cached health without live requests")
+    dsp.add_argument("--no-daily", action="store_true", help="Skip the daily price smoke test")
+    dsp.add_argument("--output", default=None, help="Also write the diagnostics report as JSON")
+    dsp.add_argument("--json", action="store_true", help="Output JSON")
+    dsp.add_argument("--explain", action="store_true", help="Show a readable summary")
+    drp = doctor_sub.add_parser("dsa-readiness", help="Check the optional DSA service")
+    drp.add_argument("--api-url", default=None, help="DSA base URL or analysis endpoint. Defaults to DSA_API_URL.")
+    drp.add_argument("--timeout-sec", type=float, default=5.0, help="Readiness probe timeout in seconds")
+    drp.add_argument("--output", default=None, help="Also write the diagnostics report as JSON")
+    drp.add_argument("--json", action="store_true", help="Output JSON")
+    drp.add_argument("--explain", action="store_true", help="Show a readable summary")
+    rdp = doctor_sub.add_parser("radar", help="Check legacy China data, patterns, AI ranking, and notifications")
+    rdp.add_argument("--pack-dir", default=None, help="Legacy China daily pack directory. Defaults to ALPHASIFT_PACK_DIR.")
+    rdp.add_argument("--trade-date", default=None, help="Expected trading date (YYYY-MM-DD)")
+    rdp.add_argument("--json", action="store_true", help="Output JSON")
+    rdp.add_argument("--explain", action="store_true", help="Show a readable summary")
+    rdp.add_argument("--strict-pack", action="store_true", help="Fail if the pack is empty or invalid")
+    rdp.add_argument("--require-fresh", action="store_true", help="Fail if the pack predates the expected trading date")
 
-    pp = sub.add_parser("pack", help="管理 A 股离线日线包")
+    pp = sub.add_parser("pack", help="Manage legacy China daily packs")
     pack_sub = pp.add_subparsers(dest="pack_command", required=True)
-    pull_parser = pack_sub.add_parser("pull", help="从 GitHub Release 拉取并校验数据包")
-    pull_parser.add_argument("--tag", default=None, help="Release 标签，默认 data-cn")
-    pull_parser.add_argument("--trade-date", default=None, help="预期交易日 YYYY-MM-DD（轮询新鲜度用）")
-    pull_parser.add_argument("--wait-sec", type=float, default=0.0, help="若远端包未更新至目标日，最多等待秒数，默认 0")
-    pull_parser.add_argument("--poll-sec", type=float, default=30.0, help="轮询间隔秒数，默认 30")
-    info_parser = pack_sub.add_parser("info", help="查看已校验的数据包及新鲜度")
-    info_parser.add_argument("--trade-date", help="预期交易日 YYYY-MM-DD，默认按 A 股收盘时间估算")
-    build_parser = pack_sub.add_parser("build", help="用日线历史回填 A 股日线包")
+    pull_parser = pack_sub.add_parser("pull", help="Download and verify a pack from GitHub Releases")
+    pull_parser.add_argument("--tag", default=None, help="Release tag (default: data-cn)")
+    pull_parser.add_argument("--trade-date", default=None, help="Expected trading date for freshness polling (YYYY-MM-DD)")
+    pull_parser.add_argument("--wait-sec", type=float, default=0.0, help="Seconds to wait for a fresh pack (default: 0)")
+    pull_parser.add_argument("--poll-sec", type=float, default=30.0, help="Polling interval in seconds (default: 30)")
+    info_parser = pack_sub.add_parser("info", help="Show the verified pack and its freshness")
+    info_parser.add_argument("--trade-date", help="Expected trading date (default: inferred from the China session)")
+    build_parser = pack_sub.add_parser("build", help="Backfill the legacy China daily pack")
     build_parser.add_argument(
         "--source", choices=["auto", "baostock", "yfinance", "daily"], default="auto",
-        help="历史数据源：baostock、yfinance、daily（现有新浪和腾讯日线源）或 auto（Baostock 可连时优先，否则走批量 yfinance）",
+        help="Historical provider: baostock, yfinance, daily, or auto",
     )
-    build_parser.add_argument("--days", type=int, help="回填交易日数量，默认 250")
-    build_parser.add_argument("--codes-limit", type=int, help="仅处理排序后的前 N 个代码，用于小样本验证")
-    build_parser.add_argument("--trade-date", help="回填截止日期 YYYY-MM-DD")
+    build_parser.add_argument("--days", type=int, help="Trading days to backfill (default: 250)")
+    build_parser.add_argument("--codes-limit", type=int, help="Limit the backfill to the first N sorted symbols")
+    build_parser.add_argument("--trade-date", help="Backfill through this date (YYYY-MM-DD)")
 
     # quickstart
     qp = sub.add_parser(
         "quickstart",
-        help="一键演示：列出策略 → 跑一个无 LLM 的 dual_low → 输出排名摘要",
+        help="Run an example US screen without an LLM",
     )
-    qp.add_argument("--strategy", default="dual_low", help="演示用策略，默认 dual_low")
-    qp.add_argument("--max-output", type=int, default=5, help="演示输出候选数")
+    qp.add_argument("--strategy", default="global_value", help="Example strategy (default: global_value)")
+    qp.add_argument("--max-output", type=int, default=5, help="Maximum example picks to return")
 
     # market-stats (CN pack only)
-    msp = sub.add_parser("market-stats", help="计算 A 股离线日线包的客观盘面宽度、连板梯队与阶段标签")
-    msp.add_argument("--pack-dir", default=None, help="A 股日线包目录，默认读取 ALPHASIFT_PACK_DIR")
-    msp.add_argument("--trade-date", default=None, help="指定交易日 YYYY-MM-DD（仅计算至该日，无前瞻）")
-    msp.add_argument("--days", type=int, default=1, help="输出最近 N 个交易日统计，默认 1")
-    msp.add_argument("--json", action="store_true", help="以 JSON 输出")
-    msp.add_argument("--explain", action="store_true", help="输出紧凑可读摘要")
+    msp = sub.add_parser("market-stats", help="Compute breadth, price-limit streaks, and regime from the legacy China pack")
+    msp.add_argument("--pack-dir", default=None, help="Legacy China daily pack directory. Defaults to ALPHASIFT_PACK_DIR.")
+    msp.add_argument("--trade-date", default=None, help="Evaluate through this trading date (YYYY-MM-DD)")
+    msp.add_argument("--days", type=int, default=1, help="Number of recent trading days (default: 1)")
+    msp.add_argument("--json", action="store_true", help="Output JSON")
+    msp.add_argument("--explain", action="store_true", help="Show a readable summary")
 
     # patterns (CN pack only)
-    patp = sub.add_parser("patterns", help="A 股日线矩阵形态管理、扫描与 250 日 next_open 回放")
+    patp = sub.add_parser("patterns", help="List, scan, or replay historical patterns")
     pat_sub = patp.add_subparsers(dest="patterns_command", required=True)
-    pat_list = pat_sub.add_parser("list", help="列出内置 A 股形态模板")
-    pat_list.add_argument("--include-experimental", action="store_true", help="包含尚未达毕业门槛的 experimental 形态")
-    pat_list.add_argument("--json", action="store_true", help="以 JSON 输出")
+    pat_list = pat_sub.add_parser("list", help="List patterns for active markets")
+    pat_list.add_argument("--include-experimental", action="store_true", help="Include experimental patterns")
+    pat_list.add_argument("--json", action="store_true", help="Output JSON")
 
-    pat_scan = pat_sub.add_parser("scan", help="使用 A 股日线包进行无状态形态扫描")
-    pat_scan.add_argument("--pack-dir", default=None, help="A 股日线包目录，默认读取 ALPHASIFT_PACK_DIR")
-    pat_scan.add_argument("--pattern", action="append", default=None, help="只扫描指定形态，可重复")
-    pat_scan.add_argument("--trade-date", default=None, help="按截止交易日扫描（无前瞻）")
-    pat_scan.add_argument("--include-experimental", action="store_true", help="同时扫描 experimental 形态")
-    pat_scan.add_argument("--limit", type=int, default=20, help="--explain 模式下每个形态最多展示前 N 只，默认 20")
-    pat_scan.add_argument("--json", action="store_true", help="以 JSON 输出")
-    pat_scan.add_argument("--explain", action="store_true", help="输出紧凑可读摘要")
+    pat_scan = pat_sub.add_parser("scan", help="Scan the legacy China daily pack")
+    pat_scan.add_argument("--pack-dir", default=None, help="Legacy China daily pack directory. Defaults to ALPHASIFT_PACK_DIR.")
+    pat_scan.add_argument("--pattern", action="append", default=None, help="Scan only these patterns. May be repeated.")
+    pat_scan.add_argument("--trade-date", default=None, help="Scan through this trading date only")
+    pat_scan.add_argument("--include-experimental", action="store_true", help="Include experimental patterns")
+    pat_scan.add_argument("--limit", type=int, default=20, help="Maximum picks per pattern in the readable summary (default: 20)")
+    pat_scan.add_argument("--json", action="store_true", help="Output JSON")
+    pat_scan.add_argument("--explain", action="store_true", help="Show a readable summary")
 
-    pat_replay = pat_sub.add_parser("replay", help="对形态做 250 日 next_open 回放、阶段切片与毕业门槛判定")
-    pat_replay.add_argument("--pack-dir", default=None, help="A 股日线包目录，默认读取 ALPHASIFT_PACK_DIR")
-    pat_replay.add_argument("--pattern", action="append", default=None, help="只回放指定形态，可重复")
-    pat_replay.add_argument("--benchmark-csv", default=None, help="可选基准 OHLC CSV（date,open,close）")
-    pat_replay.add_argument("--warmup-days", type=int, default=60, help="形态预热交易日数，默认 60")
-    pat_replay.add_argument("--cost-bps", type=float, default=0.0, help="扣减双边交易成本（bps）")
-    pat_replay.add_argument("--output-json", default=None, help="写出 JSON 回放报告")
-    pat_replay.add_argument("--output-md", default=None, help="写出 Markdown 回放报告")
+    pat_replay = pat_sub.add_parser("replay", help="Replay legacy patterns using next-session open prices")
+    pat_replay.add_argument("--pack-dir", default=None, help="Legacy China daily pack directory. Defaults to ALPHASIFT_PACK_DIR.")
+    pat_replay.add_argument("--pattern", action="append", default=None, help="Replay the selected patterns. May be repeated.")
+    pat_replay.add_argument("--benchmark-csv", default=None, help="Optional benchmark OHLC CSV with date, open, and close columns")
+    pat_replay.add_argument("--warmup-days", type=int, default=60, help="Warmup in trading days (default: 60)")
+    pat_replay.add_argument("--cost-bps", type=float, default=0.0, help="Round-trip trading cost in basis points")
+    pat_replay.add_argument("--output-json", default=None, help="Write replay results as JSON")
+    pat_replay.add_argument("--output-md", default=None, help="Write replay results as Markdown")
     pat_replay.add_argument(
         "--allowed-regimes",
         default=None,
-        help="仅保留指定市场情绪阶段（逗号分隔，支持 freezing/startup/main_up/divergence/ebb/neutral 或中文标签）",
+        help="Keep only the specified market regimes (comma-separated)",
     )
     pat_replay.add_argument(
         "--exclude-regimes",
         default=None,
-        help="剔除指定市场情绪阶段（逗号分隔，例如 freezing,ebb）",
+        help="Exclude specified market regimes (comma-separated)",
     )
     pat_replay.add_argument(
         "--max-overhead-pct",
         type=float,
         default=None,
-        help="仅保留上方 10% 套牢筹码占比严格低于该百分数的信号（例如 15 表示 <15%）",
+        help="Keep signals strictly below this overhead supply percentage",
     )
-    pat_replay.add_argument("--json", action="store_true", help="以 JSON 输出")
+    pat_replay.add_argument("--json", action="store_true", help="Output JSON")
 
     # daily-report (CN daily report + multi-market digest + IM card + idempotent push)
-    drpt = sub.add_parser("daily-report", help="生成盘后结构化日报 report.json、<1200 字卡片并支持多通道幂等推送")
-    drpt.add_argument("--markets", default="cn", help="目标市场列表（逗号分隔；默认 cn，支持 us,hk,jp,kr,tw,in 海外简报）")
-    drpt.add_argument("--pack-dir", default=None, help="A 股日线包目录，默认读取 ALPHASIFT_PACK_DIR")
-    drpt.add_argument("--trade-date", default=None, help="指定交易日 YYYY-MM-DD")
-    drpt.add_argument("--run-id", action="append", default=None, help="附加已保存策略运行 ID/路径，可重复")
-    drpt.add_argument("--runs-dir", default=None, help="从目录自动附带该日保存的策略运行")
-    drpt.add_argument("--patterns-json", default=None, help="可选 patterns.json / replay.json 路径，补充形态历史期望标注")
-    drpt.add_argument("--no-announcements", action="store_true", help="跳过候选股近期公告负面关键词排雷")
-    drpt.add_argument("--no-news", action="store_true", help="跳过市场热点快讯与焦点个股新闻催化抓取")
-    drpt.add_argument("--expected-trade-date", default=None, help="目标 A 股交易日 YYYY-MM-DD；旧包将标记降级且默认不推送")
+    drpt = sub.add_parser("daily-report", help="Generate a post-close digest with optional notifications")
+    drpt.add_argument("--markets", default=",".join(ACTIVE_MARKET_IDS), help="Comma-separated markets (default: us,in)")
+    drpt.add_argument("--pack-dir", default=None, help="Legacy China daily pack directory. Defaults to ALPHASIFT_PACK_DIR.")
+    drpt.add_argument("--trade-date", default=None, help="Trading date (YYYY-MM-DD)")
+    drpt.add_argument("--run-id", action="append", default=None, help="Include saved run IDs or paths. May be repeated.")
+    drpt.add_argument("--runs-dir", default=None, help="Load saved runs for the trading date from this directory")
+    drpt.add_argument("--patterns-json", default=None, help="Optional pattern replay JSON for historical context")
+    drpt.add_argument("--no-announcements", action="store_true", help="Skip recent filing risk checks")
+    drpt.add_argument("--no-news", action="store_true", help="Skip market and candidate news")
+    drpt.add_argument("--expected-trade-date", default=None, help="Expected trading date for the legacy China pack")
     drpt.add_argument(
         "--allow-stale-pack",
         action="store_true",
-        help="允许使用落后于 expected-trade-date 的日线包生成带旧包标记的降级日报",
+        help="Allow a stale legacy China pack",
     )
-    drpt.add_argument("--detail-url", default=None, help="覆盖 IM 卡片里的看板详情链接（传空字符串隐藏）")
+    drpt.add_argument("--detail-url", default=None, help="Override the dashboard link in messages. Use an empty string to hide it.")
     drpt.add_argument(
         "--ai-brief",
         choices=["auto", "on", "off"],
         default="auto",
-        help="生成 AI 盘后综述简报模式：auto(有 LLM Key 时启用)、on、off",
+        help="Legacy AI brief mode: auto, on, or off",
     )
-    drpt.add_argument("--announcement-max-codes", type=int, default=20, help="公告排雷最多抽检前 N 只候选，默认 20")
-    drpt.add_argument("--output-json", default=None, help="写出 DailyReport report.json 路径")
-    drpt.add_argument("--output-card", default=None, help="额外写出 <1200 字 IM Markdown 卡片路径")
-    drpt.add_argument("--output-html", default=None, help="额外写出可打印独立 HTML 研报路径")
-    drpt.add_argument("--push", action="store_true", help="按 NOTIFY_URLS / 已配置渠道幂等推送（支持企微/飞书/钉钉/PushPlus/Server酱/Bark/邮件/Telegram/Discord/Slack/ntfy/Webhook；无配置静默跳过）")
-    drpt.add_argument("--channel", action="append", default=None, help="仅推送指定渠道（wecom/feishu/dingtalk/pushplus/serverchan/bark/email/telegram/discord/slack/ntfy/custom/apprise），可重复")
-    drpt.add_argument("--force-push", action="store_true", help="忽略同交易日幂等锁强制重发")
-    drpt.add_argument("--dry-run-push", action="store_true", help="演练推送流程，不实际发送请求也不写状态")
-    drpt.add_argument("--json", action="store_true", help="以 JSON 输出")
-    drpt.add_argument("--explain", action="store_true", help="输出紧凑摘要与 IM 卡片预览")
+    drpt.add_argument("--announcement-max-codes", type=int, default=20, help="Maximum candidates to check for filing risks (default: 20)")
+    drpt.add_argument("--output-json", default=None, help="Write the report as JSON")
+    drpt.add_argument("--output-card", default=None, help="Write the notification card as Markdown")
+    drpt.add_argument("--output-html", default=None, help="Write a standalone printable HTML report")
+    drpt.add_argument("--push", action="store_true", help="Send through configured notification channels")
+    drpt.add_argument("--channel", action="append", default=None, help="Send to the selected channel. May be repeated.")
+    drpt.add_argument("--force-push", action="store_true", help="Send again even if this trading date was already sent")
+    drpt.add_argument("--dry-run-push", action="store_true", help="Preview delivery without sending or updating state")
+    drpt.add_argument("--json", action="store_true", help="Output JSON")
+    drpt.add_argument("--explain", action="store_true", help="Show the summary and notification preview")
 
     # notify (channel readiness & connectivity test)
-    ntfy = sub.add_parser("notify", help="检查推送渠道配置（支持 1 行 NOTIFY_URLS）或发送连通性测试消息")
+    ntfy = sub.add_parser("notify", help="Check notification configuration or send a test message")
     ntfy_sub = ntfy.add_subparsers(dest="notify_action", required=True)
-    ntfy_status = ntfy_sub.add_parser("status", help="查看已配置推送渠道与幂等账本路径（不输出任何密钥）")
-    ntfy_status.add_argument("--json", action="store_true", help="以 JSON 输出")
-    ntfy_test = ntfy_sub.add_parser("test", help="向已配置渠道发送一次非持久化测试消息（不污染日报幂等锁）")
-    ntfy_test.add_argument("--channel", action="append", default=None, help="仅测试指定渠道（wecom/feishu/dingtalk/pushplus/serverchan/bark/email/telegram/discord/slack/ntfy/custom/apprise），可重复")
-    ntfy_test.add_argument("--dry-run", action="store_true", help="演练流程，不发送实际 HTTP 请求")
-    ntfy_test.add_argument("--json", action="store_true", help="以 JSON 输出")
+    ntfy_status = ntfy_sub.add_parser("status", help="Show configured channels and ledger location")
+    ntfy_status.add_argument("--json", action="store_true", help="Output JSON")
+    ntfy_test = ntfy_sub.add_parser("test", help="Send a test message without updating the delivery ledger")
+    ntfy_test.add_argument("--channel", action="append", default=None, help="Test the selected channel. May be repeated.")
+    ntfy_test.add_argument("--dry-run", action="store_true", help="Preview without sending a request")
+    ntfy_test.add_argument("--json", action="store_true", help="Output JSON")
 
-    chkp = sub.add_parser("check", help="单股三维体检：行情/K线、全策略硬过滤命中与失败原因、形态与公告排雷")
-    chkp.add_argument("code", help="股票代码（如 600519 / 000001 / NVDA / 0700.HK）")
-    chkp.add_argument("--market", default="cn", help="市场代码：cn/us/hk/jp/kr/tw/in（默认 cn）")
-    chkp.add_argument("--pack-dir", default=None, help="A 股离线日线包目录（默认自动读取 data/pack/cn）")
-    chkp.add_argument("--announcements", action="store_true", help="A 股开启实时公告负面关键词排查")
-    chkp.add_argument("--no-live", action="store_true", help="仅使用离线日线包与本地历史运行记录，不发网络请求")
-    chkp.add_argument("--runs-limit", type=int, default=30, help="检索最近 N 条本地已保存运行记录（默认 30）")
-    chkp.add_argument("--json", action="store_true", help="以严格 JSON 输出完整诊断结果")
+    chkp = sub.add_parser("check", help="Inspect a stock, its price history, and strategy checks")
+    chkp.add_argument("code", help="Stock symbol (for example, NVDA or RELIANCE.NS)")
+    chkp.add_argument("--market", default=DEFAULT_MARKET, help="Market ID (us or in). Defaults to us.")
+    chkp.add_argument("--pack-dir", default=None, help="Directory for the legacy China daily pack")
+    chkp.add_argument("--announcements", action="store_true", help="Check live filings for legacy China stocks")
+    chkp.add_argument("--no-live", action="store_true", help="Use local history without network requests")
+    chkp.add_argument("--runs-limit", type=int, default=30, help="Maximum recent saved runs to inspect (default: 30)")
+    chkp.add_argument("--json", action="store_true", help="Output complete diagnostics as JSON")
 
     args = parser.parse_args()
     _apply_env_file_args(args.env_file)
+    if getattr(args, "market", None):
+        try:
+            args.market = get_active_market(args.market).id
+        except ValueError as exc:
+            parser.error(str(exc))
 
     if args.command == "screen":
         config = Config.from_env()
@@ -590,12 +595,10 @@ def main():
             print(render_diagnosis_markdown(diag))
 
     elif args.command == "markets":
-        from alphasift.markets import MARKETS, get_market
-
         market_arg = str(getattr(args, "market", "") or "").strip().lower()
         if market_arg:
             try:
-                spec = get_market(market_arg)
+                spec = get_active_market(market_arg)
             except ValueError as exc:
                 parser.error(str(exc))
             if args.json:
@@ -603,7 +606,7 @@ def main():
             else:
                 print(_format_markets_explain([spec]))
         else:
-            specs = list(MARKETS.values())
+            specs = list(ACTIVE_MARKETS.values())
             if args.json:
                 print(
                     dumps_strict_json(
@@ -663,6 +666,7 @@ def main():
                 daily_required=_parse_daily_required(args.daily_required),
                 strict=args.strict,
                 limit=args.limit,
+                markets=ACTIVE_MARKET_IDS,
             )
             if args.json:
                 print(dumps_strict_json(matches, indent=2))
@@ -672,7 +676,7 @@ def main():
                 for item in matches:
                     print(_format_strategy_match_line(item))
         else:
-            strategies = list_strategies()
+            strategies = list_strategies(markets=ACTIVE_MARKET_IDS)
             if args.json:
                 print(dumps_strict_json([asdict(item) for item in strategies], indent=2))
             elif args.explain:
@@ -692,8 +696,13 @@ def main():
         if args.entry_mode == "next_open" and args.window is None:
             parser.error("--entry-mode next_open requires --window")
         config = Config.from_env()
+        run = load_screen_result(args.run, data_dir=config.data_dir)
+        try:
+            get_active_market(run.market)
+        except ValueError as exc:
+            parser.error(str(exc))
         result = evaluate_saved_run(
-            args.run,
+            run,
             config=config,
             cost_bps=args.cost_bps,
             follow_through_pct=args.follow_through_pct,
@@ -834,6 +843,7 @@ def main():
             live_data_check=args.live_data_check,
             strategy_match=_overview_strategy_match_from_args(args),
             match_limit=args.match_limit,
+            markets=ACTIVE_MARKET_IDS,
         )
         if args.output:
             atomic_write_strict_json(args.output, payload, indent=2)
@@ -1019,7 +1029,7 @@ def main():
                     strategy_name=args.strategy,
                     all_strategies=args.all_strategies,
                     compare_snapshot_sources=args.compare_snapshot_sources,
-                    market=args.market,
+                    market=args.market or (None if args.strategy else DEFAULT_MARKET),
                 )
             except ValueError as exc:
                 parser.error(str(exc))
@@ -1132,7 +1142,10 @@ def main():
 
         config = Config.from_env()
         if args.patterns_command == "list":
-            specs = list_patterns(include_experimental=args.include_experimental)
+            specs = [
+                spec for spec in list_patterns(include_experimental=args.include_experimental)
+                if set(spec.market_scope).intersection(ACTIVE_MARKET_IDS)
+            ]
             if args.json:
                 print(dumps_strict_json([asdict(s) for s in specs], indent=2))
             else:
@@ -1208,7 +1221,14 @@ def main():
         from alphasift.notify import push_daily_report
 
         config = Config.from_env()
-        req_markets = [m.strip().lower() for m in str(getattr(args, "markets", "cn") or "cn").split(",") if m.strip()] or ["cn"]
+        if args.pack_dir or args.expected_trade_date or args.allow_stale_pack:
+            parser.error("Legacy China pack options cannot be used with the US and India digest.")
+        try:
+            req_markets = list(dict.fromkeys(
+                get_active_market(m).id for m in args.markets.split(",") if m.strip()
+            )) or list(ACTIVE_MARKET_IDS)
+        except ValueError as exc:
+            parser.error(str(exc))
         resolved_detail_url = args.detail_url if args.detail_url is not None else config.dashboard_url
         runs_dir_path = Path(args.runs_dir).expanduser() if args.runs_dir else None
 
@@ -1266,6 +1286,8 @@ def main():
                     write_daily_report(args.output_json, report)
                 if args.output_card:
                     write_daily_card(args.output_card, report["im_card_markdown"])
+                if args.output_html:
+                    write_daily_report_html(args.output_html, report, track_summary=track_summary)
                 if args.push or args.dry_run_push:
                     report["push"] = push_daily_report(
                         report,
@@ -1369,46 +1391,46 @@ def main():
         sys.exit(1)
 
 
-def _run_quickstart(*, strategy: str = "dual_low", max_output: int = 5) -> None:
+def _run_quickstart(*, strategy: str = "global_value", max_output: int = 5) -> None:
     """One-shot showcase: list strategies, screen without LLM, print top picks.
 
     Mirrors the AlphaEvo `showcase` UX: no API key required, prints a
     deterministic-looking summary that fits a single screen.
     """
     print("=" * 60)
-    print("AlphaSift Quickstart  ·  无 API key 演示")
+    print("AlphaSift Quickstart (no API key required)")
     print("=" * 60)
     print()
 
     config = Config.from_env()
-    strategies = list_strategies(config.strategies_dir)
-    print(f"[1/3] 可用策略 ({len(strategies)}):")
+    strategies = list_strategies(config.strategies_dir, markets=ACTIVE_MARKET_IDS)
+    print(f"[1/3] Available strategies ({len(strategies)}):")
     for s in strategies:
         marker = "→" if s.name == strategy else " "
         print(f"   {marker} {s.name:<20s} {s.display_name}")
     print()
 
-    print(f"[2/3] 执行 `{strategy}` 选股 (--no-llm, --no-post-analysis, top {max_output}) …")
+    print(f"[2/3] Screening with `{strategy}` (--no-llm, --no-post-analysis, top {max_output}) …")
     try:
         result = screen(
             strategy,
-            market="cn",
+            market=DEFAULT_MARKET,
             max_output=max_output,
             use_llm=False,
             post_analyzers=[],
         )
     except Exception as exc:  # noqa: BLE001
-        print(f"   失败: {exc}")
-        print("   提示: 检查网络，或设置 SNAPSHOT_SOURCE_PRIORITY / TUSHARE_TOKEN")
+        print(f"   Failed: {exc}")
+        print("   Check connectivity to the market data provider.")
         sys.exit(2)
 
     print(
-        f"   全市场 {result.snapshot_count} 只 → 硬筛后 {result.after_filter_count} 只 "
-        f"→ 输出 {len(result.picks)} 只 (源: {result.snapshot_source})"
+        f"   Universe: {result.snapshot_count} | Passed filters: {result.after_filter_count} | "
+        f"Picks: {len(result.picks)} (source: {result.snapshot_source})"
     )
     print()
 
-    print("[3/3] 候选排名:")
+    print("[3/3] Ranked picks:")
     print(f"   {'rank':<5}{'code':<10}{'name':<14}{'score':<8}{'price':<8}{'pe':<8}{'pb':<6}")
     for pick in result.picks:
         pe = f"{pick.pe_ratio:.1f}" if pick.pe_ratio is not None else "-"
@@ -1418,11 +1440,11 @@ def _run_quickstart(*, strategy: str = "dual_low", max_output: int = 5) -> None:
             f"{pick.final_score:<8.1f}{pick.price:<8.2f}{pe:<8}{pb:<6}"
         )
     print()
-    print("下一步:")
-    print("   alphasift screen <strategy> --explain     # 查看入选理由和因子分")
-    print("   alphasift screen <strategy> --save-run    # 保存运行")
-    print("   alphasift evaluate <run_id> --explain     # T+N 评估")
-    print("   alphasift strategies                      # 完整策略列表")
+    print("Next steps:")
+    print("   alphasift screen <strategy> --explain     # Show selection reasons and factor scores")
+    print("   alphasift screen <strategy> --save-run    # Save the run")
+    print("   alphasift evaluate <run_id> --explain     # Evaluate the run")
+    print("   alphasift strategies                      # List all active strategies")
 
 
 def _overview_strategy_match_from_args(args) -> dict[str, object]:
@@ -2932,7 +2954,7 @@ def _format_daily_report_explain(report: dict) -> str:
         return ""
     lines = [
         str(report.get("im_card_markdown") or ""),
-        f"--- im_card_chars={report.get('im_card_chars')} schema=DailyReport v{report.get('schema_version')}",
+        f"--- im_card_chars={report.get('im_card_chars')} schema={report.get('object', 'DailyReport')} v{report.get('schema_version')}",
     ]
     push = report.get("push")
     if isinstance(push, dict):

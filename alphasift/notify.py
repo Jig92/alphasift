@@ -882,7 +882,7 @@ def _build_report_title(report: dict[str, Any] | None, *, fallback_title: str) -
         else:
             mkt_items = []
         mkts = "·".join(mkt_items) or "GLOBAL"
-        return f"AlphaSift 全球市场日报 ({short_d})｜{mkts}"
+        return f"AlphaSift Post-Close Digest ({short_d}) | {mkts}"
     return fallback_title
 
 
@@ -917,29 +917,30 @@ def _render_markdown_digest(
         lines = [f"### {title}"]
         for sec in (report.get("market_sections") or [])[:6]:
             m_name = sec.get("market_name") or str(sec.get("market") or "").upper()
-            lines.append(f"\n**{m_name}**（{_non_neg_int(sec.get('strategy_count'))} 组策略 · {sec.get('trade_date', '-')}）")
+            lines.append(f"\n**{m_name}** ({_non_neg_int(sec.get('strategy_count'))} strategies · {sec.get('trade_date', '-')})")
             top_picks = sec.get("top_picks") or []
             if top_picks:
                 for p in top_picks[:4]:
                     px_val = finite_float(p.get("price"))
-                    px = f" ¥{px_val:.2f}" if px_val is not None else ""
+                    currency = {"us": "USD", "in": "INR", "cn": "CNY"}.get(str(sec.get("market")), "")
+                    px = f" {px_val:.2f} {currency}".rstrip() if px_val is not None else ""
                     chg = f" {_fmt_report_pct(p.get('change_pct'))}" if finite_float(p.get("change_pct")) is not None else ""
                     strats = "·".join((p.get("strategy_display_names") or p.get("strategies") or [])[:2])
                     lines.append(
                         f"- **{p.get('name') or p.get('code')}** `{p.get('code')}`{px}{chg} · "
-                        f"{_float_or(p.get('avg_final_score')):.1f}分 ({strats})"
+                        f"{_float_or(p.get('avg_final_score')):.1f} pts ({strats})"
                     )
             else:
-                lines.append("- 暂无入选标的")
+                lines.append("- No candidates")
         mnews = ((report.get("market_news") or {}).get("items") or []) if isinstance(report.get("market_news"), dict) else []
         if mnews:
-            lines.append("\n**市场热点快讯**")
+            lines.append("\n**Market news**")
             for item in mnews[:3]:
                 lines.append(f"- {item.get('title', '')}")
         detail_url = _resolved_report_url(report)
         if detail_url:
-            lines.append(f"\n🔗 [查看完整看板]({detail_url})")
-        lines.append("\n> 注：量化观测与回测基准，非投资建议。")
+            lines.append(f"\n🔗 [Open the dashboard]({detail_url})")
+        lines.append("\n> For quantitative research only.")
         out = "\n".join(lines)
         if wecom_colors:
             while len(out.encode("utf-8")) > 3950 and len(lines) > 4:
@@ -995,7 +996,7 @@ def _render_markdown_digest(
 
     mnews = ((report.get("market_news") or {}).get("items") or []) if isinstance(report.get("market_news"), dict) else []
     if mnews:
-        lines.append("\n**📰 市场热点快讯**")
+        lines.append("\n**📰 Market news**")
         for item in mnews[:4]:
             t_str = f" ({item.get('published_at')})" if item.get("published_at") else ""
             lines.append(f"- [{item.get('category') or '要闻'}] {item.get('title', '')}{t_str}")
@@ -1105,7 +1106,7 @@ def _build_feishu_card(
         elements: list[dict[str, Any]] = []
         for sec in (report.get("market_sections") or [])[:6]:
             m_name = sec.get("market_name") or str(sec.get("market") or "").upper()
-            lines = [f"**🌍 {m_name}**（{_non_neg_int(sec.get('strategy_count'))} 组策略 · {sec.get('trade_date', '-')}）"]
+            lines = [f"**🌍 {m_name}** ({_non_neg_int(sec.get('strategy_count'))} strategies · {sec.get('trade_date', '-')})"]
             top_picks = sec.get("top_picks") or []
             if top_picks:
                 for p in top_picks[:4]:
@@ -1115,14 +1116,14 @@ def _build_feishu_card(
                     strats = "·".join((p.get("strategy_display_names") or p.get("strategies") or [])[:2])
                     lines.append(
                         f"- **{p.get('name') or p.get('code')}** `{p.get('code')}`{px}{chg} · "
-                        f"{_float_or(p.get('avg_final_score')):.1f}分（{strats}）"
+                        f"{_float_or(p.get('avg_final_score')):.1f} pts ({strats})"
                     )
             else:
-                lines.append("- 今日暂无入选标的")
+                lines.append("- No candidates")
             elements.append({"tag": "markdown", "content": "\n".join(lines)})
         mnews = ((report.get("market_news") or {}).get("items") or []) if isinstance(report.get("market_news"), dict) else []
         if mnews:
-            n_lines = ["**📰 市场热点快讯**", *(f"- {n.get('title', '')}" for n in mnews[:3])]
+            n_lines = ["**📰 Market news**", *(f"- {n.get('title', '')}" for n in mnews[:3])]
             elements.append({"tag": "markdown", "content": "\n".join(n_lines)})
         detail_url = _resolved_report_url(report)
         if detail_url:
@@ -1130,7 +1131,7 @@ def _build_feishu_card(
                 "tag": "action",
                 "actions": [{
                     "tag": "button",
-                    "text": {"tag": "plain_text", "content": "打开在线交互看板与历史战绩"},
+                    "text": {"tag": "plain_text", "content": "Open the Workbench and track record"},
                     "type": "primary",
                     "url": detail_url,
                 }],
@@ -1340,23 +1341,24 @@ def _render_telegram_html(
         ]
         for sec in (report.get("market_sections") or [])[:6]:
             m_name = sec.get("market_name") or str(sec.get("market") or "").upper()
-            lines = [f"\n<b>{esc(m_name)}</b>（{_non_neg_int(sec.get('strategy_count'))}组策略 · <code>{esc(str(sec.get('trade_date', '-')))}</code>）"]
+            lines = [f"\n<b>{esc(m_name)}</b> ({_non_neg_int(sec.get('strategy_count'))} strategies · <code>{esc(str(sec.get('trade_date', '-')))}</code>)"]
             for p in (sec.get("top_picks") or [])[:4]:
                 px_val = finite_float(p.get("price"))
-                px = f" ¥{px_val:.2f}" if px_val is not None else ""
+                currency = {"us": "USD", "in": "INR", "cn": "CNY"}.get(str(sec.get("market")), "")
+                px = f" {px_val:.2f} {currency}".rstrip() if px_val is not None else ""
                 chg = f" {_fmt_report_pct(p.get('change_pct'))}" if finite_float(p.get("change_pct")) is not None else ""
                 strats = "·".join((p.get("strategy_display_names") or p.get("strategies") or [])[:2])
                 lines.append(
                     f"• <b>{esc(str(p.get('name') or p.get('code')))}</b> <code>{esc(str(p.get('code')))}</code>"
-                    f"{esc(px)}{esc(chg)} · {_float_or(p.get('avg_final_score')):.1f}分（{esc(strats)}）"
+                    f"{esc(px)}{esc(chg)} · {_float_or(p.get('avg_final_score')):.1f} pts ({esc(strats)})"
                 )
             parts.append("\n".join(lines))
         detail_url = _resolved_report_url(report)
         tail = (
-            f'\n🔗 <a href="{esc(detail_url, quote=True)}">查看完整看板</a>\n'
+            f'\n🔗 <a href="{esc(detail_url, quote=True)}">Open the dashboard</a>\n'
             if detail_url
             else "\n"
-        ) + "<i>注：仅作量化观测与回测基准，不构成投资建议。</i>"
+        ) + "<i>For quantitative research only.</i>"
         out = "\n".join(parts) + tail
         return out[:3990] + ("…" if len(out) > 3990 else "")
 
@@ -1433,7 +1435,7 @@ def _render_telegram_html(
 
     mnews = ((report.get("market_news") or {}).get("items") or []) if isinstance(report.get("market_news"), dict) else []
     if mnews:
-        n_lines = ["\n📰 <b>市场热点快讯</b>"]
+        n_lines = ["\n📰 <b>Market news</b>"]
         for item in mnews[:3]:
             n_lines.append(f"• [{esc(str(item.get('category') or '要闻'))}] {esc(str(item.get('title') or ''))}")
         parts.append("\n".join(n_lines))
@@ -1537,18 +1539,18 @@ def _render_email_html(
                 tbl = (
                     '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;">'
                     '<thead><tr style="background:#F8FAFC;"><th style="padding:6px 8px;text-align:left;font-size:11px;color:#64748B;">#</th>'
-                    '<th style="padding:6px 8px;text-align:left;font-size:11px;color:#64748B;">标的 / 行业 / 策略</th>'
-                    '<th style="padding:6px 8px;text-align:right;font-size:11px;color:#64748B;">现价</th>'
-                    '<th style="padding:6px 8px;text-align:right;font-size:11px;color:#64748B;">得分</th>'
-                    '<th style="padding:6px 8px;text-align:right;font-size:11px;color:#64748B;">涨跌</th></tr></thead>'
+                    '<th style="padding:6px 8px;text-align:left;font-size:11px;color:#64748B;">Symbol / sector / strategy</th>'
+                    '<th style="padding:6px 8px;text-align:right;font-size:11px;color:#64748B;">Price</th>'
+                    '<th style="padding:6px 8px;text-align:right;font-size:11px;color:#64748B;">Score</th>'
+                    '<th style="padding:6px 8px;text-align:right;font-size:11px;color:#64748B;">Change</th></tr></thead>'
                     f'<tbody>{"".join(rows_html)}</tbody></table>'
                 )
             else:
-                tbl = '<div style="padding:12px;color:#64748B;font-size:12px;">今日该市场暂无入选候选。</div>'
+                tbl = '<div style="padding:12px;color:#64748B;font-size:12px;">No candidates for this market.</div>'
             sections_m.append(
                 f'<div style="border:1px solid #E2E8F0;border-radius:8px;overflow:hidden;margin-bottom:14px;">'
                 f'<div style="padding:10px 14px;background:#F8FAFC;border-bottom:1px solid #E2E8F0;font-size:13px;font-weight:700;color:#0F172A;">'
-                f'🌍 {esc(m_name)} <span style="font-weight:500;font-size:12px;color:#64748B;">· {esc(bench)} · {esc(m_date)} · {_non_neg_int(sec.get("strategy_count"))} 组策略</span></div>'
+                f'🌍 {esc(m_name)} <span style="font-weight:500;font-size:12px;color:#64748B;">· {esc(bench)} · {esc(m_date)} · {_non_neg_int(sec.get("strategy_count"))} strategies</span></div>'
                 f'{tbl}</div>'
             )
         mnews = ((report.get("market_news") or {}).get("items") or []) if isinstance(report.get("market_news"), dict) else []
@@ -1556,13 +1558,13 @@ def _render_email_html(
             n_items = "".join(f'<li style="margin:4px 0;font-size:13px;color:#334155;">{esc(str(n.get("title") or ""))}</li>' for n in mnews[:5])
             sections_m.append(
                 f'<div style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:8px;padding:12px 16px;margin-bottom:14px;">'
-                f'<div style="font-size:13px;font-weight:700;color:#0F172A;margin-bottom:6px;">📰 市场热点快讯</div>'
+                f'<div style="font-size:13px;font-weight:700;color:#0F172A;margin-bottom:6px;">📰 Market news</div>'
                 f'<ul style="margin:0;padding-left:18px;">{n_items}</ul></div>'
             )
         detail_url = _resolved_report_url(report)
         cta = (
             f'<div style="text-align:center;margin:18px 0 6px 0;"><a href="{esc(detail_url, quote=True)}" target="_blank" rel="noopener" '
-            f'style="display:inline-block;background:#2563EB;color:#FFFFFF;text-decoration:none;font-size:14px;font-weight:700;padding:10px 22px;border-radius:8px;">打开在线交互看板与历史战绩</a></div>'
+            f'style="display:inline-block;background:#2563EB;color:#FFFFFF;text-decoration:none;font-size:14px;font-weight:700;padding:10px 22px;border-radius:8px;">Open the Workbench and track record</a></div>'
             if detail_url
             else ""
         )
@@ -1573,7 +1575,7 @@ def _render_email_html(
             f'<div style="font-size:11px;letter-spacing:0.06em;color:#93C5FD;font-weight:700;">ALPHASIFT GLOBAL</div>'
             f'<div style="font-size:19px;font-weight:700;margin-top:4px;">{esc(title)}</div></div>'
             f'<div style="padding:20px 24px;">{"".join(sections_m)}{cta}</div>'
-            f'<div style="padding:12px 24px;background:#F8FAFC;border-top:1px solid #E2E8F0;font-size:11px;color:#64748B;">AlphaSift · 开源量化选股与回测基准 · 非投资建议</div>'
+            f'<div style="padding:12px 24px;background:#F8FAFC;border-top:1px solid #E2E8F0;font-size:11px;color:#64748B;">AlphaSift · Quantitative screening and evaluation</div>'
             f'</div></body></html>'
         )
 
@@ -1843,7 +1845,7 @@ def _render_email_html(
             f'<div style="padding:10px 14px;background:#F8FAFC;border-bottom:1px solid #E2E8F0;font-size:13px;font-weight:700;color:#0F172A;">'
             f'🎯 跨策略高共识精选（共 {len(consensus)} 只，展示 Top {min(6, len(consensus))}）</div>'
             f'<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;">'
-            f'<thead><tr><th {th_css}>#</th><th {th_css}>标的 / 估值 / 命中策略与理由</th><th {th_r}>现价</th><th {th_r}>共振度</th><th {th_r}>均分</th><th {th_r}>今日涨跌</th></tr></thead>'
+            f'<thead><tr><th {th_css}>#</th><th {th_css}>标的 / 估值 / 命中策略与理由</th><th {th_r}>Price</th><th {th_r}>共振度</th><th {th_r}>均分</th><th {th_r}>今日涨跌</th></tr></thead>'
             f'<tbody>{"".join(c_rows)}</tbody></table></div>'
         )
 
@@ -2177,7 +2179,7 @@ def _build_discord_embed(
                 f"{p.get('code')}({_float_or(p.get('avg_final_score')):.0f})"
                 for p in (sec.get("top_picks") or [])[:3]
             )
-            fields.append({"name": str(sec.get("market_name") or sec.get("market")), "value": top or "暂无候选", "inline": True})
+            fields.append({"name": str(sec.get("market_name") or sec.get("market")), "value": top or "No candidates", "inline": True})
 
     embed = {
         "title": title[:256],
@@ -2282,7 +2284,7 @@ def _send_email(
     recips = [r.strip() for r in receivers if r.strip()] or [sender]
     msg = EmailMessage()
     msg["Subject"] = title
-    msg["From"] = sender if "<" in sender else formataddr(("AlphaSift 量化日报", sender))
+    msg["From"] = sender if "<" in sender else formataddr(("AlphaSift Daily Digest", sender))
     msg["To"] = ", ".join(recips)
     msg.set_content(content, charset="utf-8")
     html_body = _render_email_html(report, content, title=title)

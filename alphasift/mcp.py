@@ -23,7 +23,7 @@ from alphasift.diagnose import diagnose_stock
 from alphasift.doctor import doctor_data_sources
 from alphasift.jsonutil import dumps_strict_json, json_safe
 from alphasift.market_digest import build_markets_digest, load_multi_market_runs
-from alphasift.markets import MARKETS, get_market
+from alphasift.markets import ACTIVE_MARKET_IDS, ACTIVE_MARKETS, DEFAULT_MARKET, get_active_market
 from alphasift.notify import notify_readiness
 from alphasift.overview import build_overview
 from alphasift.pack import PackError, load_pack, pack_dir
@@ -38,7 +38,7 @@ _MAX_CONTENT_LENGTH = 16 * 1024 * 1024
 _MAX_HEADER_LINES = 32
 _MAX_HEADER_BYTES = 8192
 _MAX_PATTERN_SELECTION = 32
-_DEFAULT_DIGEST_MARKETS = ("us", "hk", "jp", "kr", "tw", "in")
+_DEFAULT_DIGEST_MARKETS = ACTIVE_MARKET_IDS
 _PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -168,7 +168,7 @@ def _tool_definitions() -> list[dict[str, Any]]:
                 "properties": {
                     "market": {
                         "type": "string",
-                        "description": "Optional market filter: cn, us, hk, jp, kr, tw, in.",
+                        "description": "Optional market filter: us or in.",
                     },
                 },
                 "additionalProperties": False,
@@ -180,7 +180,7 @@ def _tool_definitions() -> list[dict[str, Any]]:
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "name": {"type": "string", "description": "Strategy identifier (e.g. balanced_alpha)."},
+                    "name": {"type": "string", "description": "Strategy identifier (e.g. global_value)."},
                 },
                 "required": ["name"],
                 "additionalProperties": False,
@@ -209,7 +209,7 @@ def _tool_definitions() -> list[dict[str, Any]]:
                 "type": "object",
                 "properties": {
                     "strategy": {"type": "string", "description": "Strategy identifier."},
-                    "market": {"type": "string", "default": "cn", "description": "Target market (cn/us/hk/jp/kr/tw/in)."},
+                    "market": {"type": "string", "default": DEFAULT_MARKET, "description": "Target market (us/in)."},
                     "max_output": {"type": "integer", "minimum": 1, "maximum": 50, "description": "Max picks (1-50)."},
                     "use_llm": {"type": "boolean", "default": False, "description": "Enable L2 LLM ranking."},
                     "explain_filters": {"type": "boolean", "default": False, "description": "Include L1 waterfall diagnostics."},
@@ -410,7 +410,7 @@ def _tool_definitions() -> list[dict[str, Any]]:
         {
             "name": "alphasift_markets",
             "description": (
-                "Return metadata for all 7 supported equity markets (cn/us/hk/jp/kr/tw/in) "
+                "Return metadata for all 7 supported equity markets (us/in) "
                 "or a single market when `market` is specified (currency, timezone, sessions, benchmark)."
             ),
             "inputSchema": {
@@ -418,7 +418,7 @@ def _tool_definitions() -> list[dict[str, Any]]:
                 "properties": {
                     "market": {
                         "type": "string",
-                        "description": "Optional single market code (cn/us/hk/jp/kr/tw/in).",
+                        "description": "Optional single market code (us/in).",
                     },
                 },
                 "additionalProperties": False,
@@ -440,7 +440,7 @@ def _tool_definitions() -> list[dict[str, Any]]:
                     },
                     "market": {
                         "type": "string",
-                        "default": "cn",
+                        "default": DEFAULT_MARKET,
                         "description": "Target market code: cn (default), us, hk, jp, kr, tw, in.",
                     },
                     "include_announcements": {
@@ -584,16 +584,20 @@ class MCPServer:
 
     def __init__(self, config: Config | None = None) -> None:
         self.config = config or Config.from_env()
-        self._tools: list[dict[str, Any]] = _tool_definitions()
+        legacy_tools = {"alphasift_scan_patterns", "alphasift_replay_patterns", "alphasift_daily_report"}
+        tools = _tool_definitions()
+        self._tools = [tool for tool in tools if tool["name"] not in legacy_tools]
         self._tool_props: dict[str, set[str]] = {
             t["name"]: set((t.get("inputSchema") or {}).get("properties", {}).keys())
-            for t in self._tools
+            for t in tools
         }
-        self._prompts: list[dict[str, Any]] = _prompt_definitions()
-        self._prompt_specs: dict[str, dict[str, Any]] = {p["name"]: p for p in self._prompts}
+        legacy_prompts = {"cn_post_close_audit", "pattern_walk_forward_check"}
+        prompts = _prompt_definitions()
+        self._prompts = [prompt for prompt in prompts if prompt["name"] not in legacy_prompts]
+        self._prompt_specs: dict[str, dict[str, Any]] = {p["name"]: p for p in prompts}
         self._prompt_arg_names: dict[str, set[str]] = {
             p["name"]: {a["name"] for a in (p.get("arguments") or [])}
-            for p in self._prompts
+            for p in prompts
         }
         self._handlers: dict[str, Callable[[dict[str, Any]], Any]] = {
             "alphasift_list_strategies": self._handle_list_strategies,
@@ -615,8 +619,8 @@ class MCPServer:
 
     def _handle_diagnose_stock(self, args: dict[str, Any]) -> Any:
         code = _require_str(args, "code")
-        market = (_optional_str(args, "market") or "cn").lower()
-        get_market(market)
+        market = (_optional_str(args, "market") or DEFAULT_MARKET).lower()
+        get_active_market(market)
         include_ann = _optional_bool(args, "include_announcements", False)
         allow_live = _optional_bool(args, "allow_live_fetch", False)
         runs_limit = _clamp_int(args.get("runs_limit"), default=30, minimum=0, maximum=100)
@@ -634,14 +638,14 @@ class MCPServer:
     def _handle_markets(self, args: dict[str, Any]) -> Any:
         market = _optional_str(args, "market").lower()
         if market:
-            return {"market": asdict(get_market(market))}
-        return {"markets": [asdict(item) for item in MARKETS.values()]}
+            return {"market": asdict(get_active_market(market))}
+        return {"markets": [asdict(item) for item in ACTIVE_MARKETS.values()]}
 
     def _handle_list_strategies(self, args: dict[str, Any]) -> Any:
         market = _optional_str(args, "market").lower()
         if market:
-            get_market(market)
-        items = [asdict(item) for item in list_strategies(self.config.strategies_dir)]
+            get_active_market(market)
+        items = [asdict(item) for item in list_strategies(self.config.strategies_dir, markets=ACTIVE_MARKET_IDS)]
         if market:
             items = [item for item in items if market in (item.get("market_scope") or [])]
         return {"strategies": items}
@@ -650,7 +654,7 @@ class MCPServer:
         name = _validate_safe_strategy_name(_require_str(args, "name"))
         catalog = load_all_strategies(self.config.strategies_dir)
         strategy = catalog.get(name)
-        if strategy is None:
+        if strategy is None or not set(strategy.screening.market_scope).intersection(ACTIVE_MARKET_IDS):
             raise KeyError(f"Strategy not found: {name!r}")
         return asdict(strategy)
 
@@ -661,8 +665,8 @@ class MCPServer:
 
     def _handle_screen(self, args: dict[str, Any]) -> Any:
         strategy = _validate_safe_strategy_name(_require_str(args, "strategy"))
-        market = (_optional_str(args, "market") or "cn").lower()
-        get_market(market)
+        market = (_optional_str(args, "market") or DEFAULT_MARKET).lower()
+        get_active_market(market)
         raw_max_output = args.get("max_output")
         max_output = (
             _clamp_int(raw_max_output, default=10, minimum=1, maximum=50)
@@ -689,7 +693,10 @@ class MCPServer:
 
     def _handle_list_patterns(self, args: dict[str, Any]) -> Any:
         include_exp = _optional_bool(args, "include_experimental", False)
-        return {"patterns": [asdict(item) for item in list_patterns(include_experimental=include_exp)]}
+        return {"patterns": [
+            asdict(item) for item in list_patterns(include_experimental=include_exp)
+            if set(item.market_scope).intersection(ACTIVE_MARKET_IDS)
+        ]}
 
     def _validate_pattern_names(self, raw_patterns: Any) -> list[str] | None:
         if raw_patterns is None:
@@ -797,6 +804,7 @@ class MCPServer:
             strategy_name=strategy,
             runs_limit=runs_limit,
             live_data_check=live,
+            markets=ACTIVE_MARKET_IDS,
         )
 
     def _handle_doctor_data_sources(self, args: dict[str, Any]) -> Any:
@@ -804,13 +812,13 @@ class MCPServer:
         strategy = _validate_safe_strategy_name(raw_strategy) if raw_strategy else None
         market = _optional_str(args, "market").lower() or None
         if market:
-            get_market(market)
+            get_active_market(market)
         run_live = _optional_bool(args, "run_live", False)
         check_daily = _optional_bool(args, "check_daily", True)
         return doctor_data_sources(
             self.config,
             strategy_name=strategy,
-            market=market,
+            market=market or (None if strategy else DEFAULT_MARKET),
             run_live=run_live,
             check_daily=check_daily,
         ).to_dict()
@@ -824,7 +832,7 @@ class MCPServer:
         strategy = _validate_safe_strategy_name(raw_strategy) if raw_strategy else None
         market = _optional_str(args, "market").lower() or None
         if market:
-            get_market(market)
+            get_active_market(market)
         return {
             "runs": list_saved_runs(
                 data_dir=self.config.data_dir,
@@ -843,7 +851,7 @@ class MCPServer:
         else:
             markets = list(_DEFAULT_DIGEST_MARKETS)
         for m in markets:
-            get_market(m)
+            get_active_market(m)
 
         trade_date = _optional_iso_date(args, "trade_date")
         include_news = _optional_bool(args, "include_news", False)
@@ -1044,9 +1052,9 @@ class MCPServer:
             return {"description": spec["description"], "messages": [{"role": "user", "content": {"type": "text", "text": text}}]}
 
         if name == "rules_vs_ai_attribution":
-            market = (_prompt_arg_str(args, "market", max_len=12) or "cn").lower()
+            market = (_prompt_arg_str(args, "market", max_len=12) or DEFAULT_MARKET).lower()
             try:
-                get_market(market)
+                get_active_market(market)
             except ValueError as exc:
                 raise _RPCParamError(-32602, str(exc)) from exc
             strategy = _prompt_arg_str(args, "strategy", max_len=64)
@@ -1059,7 +1067,7 @@ class MCPServer:
             text = (
                 f"Audit whether AI re-ranking added or subtracted alpha versus deterministic YAML rules in market={market!r} ({strat_clause}):\n"
                 f"1. Call `alphasift_list_runs` (market={market!r}) and "
-                + ("`alphasift_daily_report`" if market == "cn" else f"`alphasift_markets_digest` (markets=[{market!r}])")
+                + f"`alphasift_markets_digest` (markets=[{market!r}])"
                 + ".\n"
                 + (
                     f"2. Call `alphasift_get_strategy` for {strategy!r} to inspect its deterministic factor weights and sector caps.\n"
@@ -1074,7 +1082,7 @@ class MCPServer:
         if name == "global_market_screen":
             market = (_prompt_arg_str(args, "market", max_len=12) or "us").lower()
             try:
-                get_market(market)
+                get_active_market(market)
             except ValueError as exc:
                 raise _RPCParamError(-32602, str(exc)) from exc
             strategy = _prompt_arg_str(args, "strategy", max_len=64)
@@ -1126,7 +1134,7 @@ class MCPServer:
                 raise _RPCParamError(-32602, "Invalid params: missing tool name")
             tool_name = raw_tool_name.strip()
             handler = self._handlers.get(tool_name)
-            if handler is None:
+            if handler is None or tool_name not in self._tool_props:
                 raise _RPCParamError(-32602, f"Unknown tool: {tool_name}")
             arguments = params.get("arguments")
             if arguments is None:
@@ -1191,13 +1199,16 @@ class MCPServer:
                 return {"contents": [{"uri": uri, "mimeType": "text/markdown", "text": text}]}
             json_resources = {
                 "alphasift://strategies": lambda: {
-                    "strategies": [asdict(item) for item in list_strategies(self.config.strategies_dir)]
+                    "strategies": [asdict(item) for item in list_strategies(self.config.strategies_dir, markets=ACTIVE_MARKET_IDS)]
                 },
                 "alphasift://patterns": lambda: {
-                    "patterns": [asdict(item) for item in list_patterns(include_experimental=True)]
+                    "patterns": [
+                        asdict(item) for item in list_patterns(include_experimental=True)
+                        if set(item.market_scope).intersection(ACTIVE_MARKET_IDS)
+                    ]
                 },
                 "alphasift://markets": lambda: {
-                    "markets": [asdict(item) for item in MARKETS.values()]
+                    "markets": [asdict(item) for item in ACTIVE_MARKETS.values()]
                 },
             }
             builder = json_resources.get(uri)

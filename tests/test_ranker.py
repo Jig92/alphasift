@@ -405,7 +405,7 @@ def test_ranking_prompt_includes_structured_industry_context():
     assert "breakout_20d_pct=0.8" in prompt
     assert "volume_ratio_20d=1.8" in prompt
     assert "consolidation_days_20d=10" in prompt
-    assert "优先参考候选的 industry/concepts" in prompt
+    assert "based on industry/concepts" in prompt
 
 
 def test_ranking_prompt_includes_dsa_provider_context():
@@ -482,7 +482,7 @@ def test_ranking_prompt_includes_red_flag_and_anti_familiarity_rules() -> None:
     ]
     prompt = _build_ranking_prompt(picks, hints="")
     assert "<= 35" in prompt
-    assert "禁止品牌/名气偏见" in prompt
+    assert "Avoid name-recognition bias" in prompt
 
 
 def test_rank_candidates_enforces_red_flag_cap_retry_isolation_and_omitted_picks(monkeypatch) -> None:
@@ -664,8 +664,8 @@ def test_build_ranking_prompt_includes_concise_full_coverage_instructions():
         Pick(rank=2, code="000001", name="平安银行", final_score=78.0, screen_score=78.0),
     ]
     prompt = _build_ranking_prompt(picks, "重价值轻炒作", "测试上下文")
-    assert "必须覆盖候选列表中全部股票代码" in prompt
-    assert "控制输出精简以防截断" in prompt
+    assert "Include every candidate and use each exact input symbol" in prompt
+    assert "Use concise English phrases" in prompt
     for field in ('"code"', '"llm_score"', '"confidence"', '"ranked"', '"catalysts"', '"invalidators"'):
         assert field in prompt
 

@@ -387,11 +387,11 @@ def _scorecard_delta(
     delta = round(max(min(delta, cap), -cap), 4)
     clean_flags = _unique(flags)
     clean_tags = _unique(tags)
-    summary = "本地后置评分: " + (
-        "、".join(clean_tags) if clean_tags else "未发现额外加分项"
+    summary = "Local scorecard: " + (
+        ", ".join(clean_tags) if clean_tags else "No additional positive signals"
     )
     if clean_flags:
-        summary += f"；风险: {'、'.join(clean_flags[:3])}"
+        summary += f" | Risks: {', '.join(clean_flags[:3])}"
     return delta, clean_flags, clean_tags, summary
 
 

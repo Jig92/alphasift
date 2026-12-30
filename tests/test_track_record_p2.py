@@ -71,7 +71,7 @@ def test_fork_without_llm_key_runs_rules_only(tmp_path: Path, monkeypatch) -> No
     import alphasift.pipeline as pipeline_mod
 
     monkeypatch.setattr(track_record, "_now", lambda: "2026-11-19T10:30:00+00:00")
-    monkeypatch.setattr(track_record, "strategies_for", lambda m: ["dual_low"] if m == "cn" else [])
+    monkeypatch.setattr(track_record, "strategies_for", lambda m: ["global_value"] if m == "in" else [])
     orig_from_env = config_mod.Config.from_env
     monkeypatch.setattr(
         config_mod.Config,
@@ -79,8 +79,8 @@ def test_fork_without_llm_key_runs_rules_only(tmp_path: Path, monkeypatch) -> No
         staticmethod(lambda: dataclasses.replace(orig_from_env(), llm_api_key="", llm_channels=[])),
     )
 
-    snap = pd.DataFrame([{"code": "000001", "name": "平安", "price": 10.0}])
-    snap.attrs.update(market="cn", quote_date="2026-11-19", snapshot_source="sina")
+    snap = pd.DataFrame([{"code": "RELIANCE.NS", "name": "Reliance", "price": 10.0}])
+    snap.attrs.update(market="in", quote_date="2026-11-19", snapshot_source="yahoo_screener")
     monkeypatch.setattr(track_record, "_fetch_market_snapshot", lambda m, s, c: snap)
 
     calls: list[bool] = []
@@ -95,11 +95,11 @@ def test_fork_without_llm_key_runs_rules_only(tmp_path: Path, monkeypatch) -> No
             track="rules",
             llm_ranked=False,
             created_at="2026-11-19T10:30:00+00:00",
-            picks=[Pick(rank=1, code="000001", name="平安", final_score=80.0, screen_score=80.0, price=10.0)],
+            picks=[Pick(rank=1, code="RELIANCE.NS", name="Reliance", final_score=80.0, screen_score=80.0, price=10.0)],
         )
 
     monkeypatch.setattr(pipeline_mod, "screen", fake_screen)
-    rc = track_record.main(["screen", "--track", str(tmp_path), "--session", "asia", "--markets", "cn"])
+    rc = track_record.main(["screen", "--track", str(tmp_path), "--session", "asia"])
     assert rc == 0
     assert calls == [False]
     saved = list((tmp_path / "data" / "runs").glob("*.json"))
@@ -160,10 +160,8 @@ def test_ai_track_isolation_timeout_resilience_and_pattern_board(tmp_path: Path,
 
     monkeypatch.setattr(pipeline_mod, "screen", fake_screen)
 
-    rc = track_record.main([
-        "screen", "--track", str(tmp_path), "--session", "asia", "--markets", "cn", "--pack-dir", str(pack_dir),
-    ])
-    assert rc == 0
+    log = track_record.run_session("asia", tmp_path, markets=["cn"], pack_dir=pack_dir)
+    assert any(entry.get("status") == "ok" for entry in log["entries"])
 
     runs = track_record.load_runs(tmp_path)
     tracks_by_strat = {(r["strategy"], r["track"]): r["run_id"] for r in runs}

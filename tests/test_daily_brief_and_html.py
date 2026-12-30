@@ -272,8 +272,8 @@ def test_render_and_write_daily_report_html_and_cli(tmp_path: Path, monkeypatch,
         [
             "alphasift",
             "daily-report",
-            "--pack-dir",
-            str(pack_dir),
+            "--markets",
+            "us,in",
             "--no-announcements",
             "--no-news",
             "--ai-brief",
@@ -286,7 +286,8 @@ def test_render_and_write_daily_report_html_and_cli(tmp_path: Path, monkeypatch,
     cli_main()
     cli_payload = json.loads(capsys.readouterr().out)
     assert cli_html.is_file()
-    assert cli_payload["ai_brief"]["mode"] == "rule_fallback"
+    assert cli_payload["object"] == "MarketDigest"
+    assert cli_payload["markets"] == ["us", "in"]
     assert render_daily_report_html(cli_payload).startswith("<!doctype html>")
 
 

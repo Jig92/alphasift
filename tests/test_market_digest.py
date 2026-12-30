@@ -177,7 +177,7 @@ def test_build_markets_digest_with_news_success_and_graceful_degradation(tmp_pat
     assert digest_ok["markets"] == ["us", "hk"]
     assert digest_ok["market_news"]["sources"] == ["stub:regional"]
     assert digest_ok["market_news"]["errors"] == []
-    assert "**市场快讯**：US & HK equities" in digest_ok["im_card_markdown"]
+    assert "**Market news**: US & HK equities" in digest_ok["im_card_markdown"]
     assert digest_ok["im_card_chars"] <= IM_CARD_MAX_CHARS
     assert digest_ok["degradation"] == ["No saved runs found for market=hk"]
 
@@ -197,7 +197,7 @@ def test_build_markets_digest_with_news_success_and_graceful_degradation(tmp_pat
 
 def test_render_market_digest_im_card_empty_sections_and_none_score() -> None:
     empty_card = render_market_digest_im_card({"trade_date": "2026-11-20", "market_sections": []})
-    assert "暂无已保存的策略运行记录" in empty_card
+    assert "No saved runs for the selected markets" in empty_card
     assert len(empty_card) <= IM_CARD_MAX_CHARS
 
     none_score_card = render_market_digest_im_card(
@@ -215,7 +215,7 @@ def test_render_market_digest_im_card_empty_sections_and_none_score() -> None:
         },
         max_chars=400,
     )
-    assert "NVDA NVIDIA(0.0分)" in none_score_card
+    assert "NVDA NVIDIA(0.0 pts)" in none_score_card
     assert len(none_score_card) <= 400
 
 
@@ -257,8 +257,8 @@ def test_market_digest_ignores_nonfinite_scores_and_preserves_valid_sort(tmp_pat
     assert [p["code"] for p in top] == ["AAPL", "NANC"]
     assert top[1]["avg_final_score"] == 0.0
     assert top[1]["price"] is None
-    assert "nan分" not in digest["im_card_markdown"].lower()
-    assert "NANC NanCorp(0.0分)" in digest["im_card_markdown"]
+    assert "nan pts" not in digest["im_card_markdown"].lower()
+    assert "NANC NanCorp(0.0 pts)" in digest["im_card_markdown"]
 
     def _reject_constant(token: str) -> None:
         raise AssertionError(f"Invalid JSON constant: {token}")
@@ -342,9 +342,9 @@ def test_market_digest_handles_mixed_offsets_na_strings_and_malformed_sections(t
         ],
         "market_news": {"items": ["not-a-dict"]},
     })
-    assert "AlphaSift 全球市场盘后精选 (-)" in card
-    assert "AAPL(90.0分)" in card
-    assert "市场快讯" not in card
+    assert "AlphaSift Post-Close Digest (-)" in card
+    assert "AAPL(90.0 pts)" in card
+    assert "Market news" not in card
     assert "nan" not in card.lower()
 
 
@@ -391,7 +391,7 @@ def test_market_digest_rejects_corrupt_session_dates_scalar_markets_and_bool_cha
     assert digest["market_news"]["sources"] == ["tavily"]
 
     card = render_market_digest_im_card(digest, max_chars=True)  # type: ignore[arg-type]
-    assert "AlphaSift 全球市场盘后精选 (2026-11-20)" in card
+    assert "AlphaSift Post-Close Digest (2026-11-20)" in card
 
 
 def test_market_digest_guards_bytes_markets_string_flags_and_corrupt_run_entries(tmp_path: Path) -> None:
