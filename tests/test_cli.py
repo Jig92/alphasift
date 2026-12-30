@@ -77,14 +77,15 @@ def test_cli_markets_command(monkeypatch, capsys):
     monkeypatch.setattr(sys, "argv", ["alphasift", "markets"])
     main()
     table_out = capsys.readouterr().out
-    assert "China A-shares" in table_out
+    assert "India" in table_out
+    assert "China A-shares" not in table_out
     assert "United States" in table_out
 
     monkeypatch.setattr(sys, "argv", ["alphasift", "markets", "--json"])
     main()
     all_payload = json.loads(capsys.readouterr().out)
-    assert len(all_payload["markets"]) == 7
-    assert {item["id"] for item in all_payload["markets"]} == {"cn", "us", "hk", "jp", "kr", "tw", "in"}
+    assert len(all_payload["markets"]) == 2
+    assert {item["id"] for item in all_payload["markets"]} == {"us", "in"}
 
     monkeypatch.setattr(sys, "argv", ["alphasift", "markets", "--market", "US", "--json"])
     main()
@@ -105,16 +106,17 @@ def test_cli_strategies_json_exposes_catalog_metadata(monkeypatch, capsys):
 
     payload = json.loads(capsys.readouterr().out)
     by_name = {item["name"]: item for item in payload}
-    low_volatility = by_name["low_volatility_quality"]
-    assert low_volatility["requires_daily_features"] is True
-    assert low_volatility["data_requirements"] == ["snapshot", "daily_k", "industry_context"]
-    assert "pb_ratio" in low_volatility["required_snapshot_fields"]
-    assert "volatility_20d_pct" in low_volatility["required_daily_fields"]
-    assert low_volatility["factor_weights"]["stability"] == 0.30
-    assert "volatility_20d_pct_max" in low_volatility["active_filters"]
-    assert low_volatility["style"]["risk_profile"] == "defensive"
-    assert low_volatility["style"]["holding_period"] == "swing"
-    assert low_volatility["style"]["ui_badge"] == "质量"
+    value = by_name["global_value"]
+    assert value["market_scope"] == ["us", "in"]
+    assert value["requires_daily_features"] is False
+    assert value["data_requirements"] == ["snapshot"]
+    assert "pb_ratio" in value["required_snapshot_fields"]
+    assert value["required_daily_fields"] == []
+    assert value["factor_weights"]["stability"] == 0.20
+    assert "pb_max" in value["active_filters"]
+    assert value["style"]["risk_profile"] == "defensive"
+    assert value["style"]["holding_period"] == "watchlist"
+    assert value["style"]["ui_badge"] == "Global"
 
 
 def test_cli_strategies_explain_shows_data_requirements(monkeypatch, capsys):
@@ -124,11 +126,11 @@ def test_cli_strategies_explain_shows_data_requirements(monkeypatch, capsys):
 
     out = capsys.readouterr().out
     assert "strategies=" in out
-    assert "low_volatility_quality" in out
-    assert "data=snapshot,daily_k,industry_context" in out
-    assert "style=defensive/swing/quality_defensive" in out
+    assert "global_value" in out
+    assert "data=snapshot" in out
+    assert "style=defensive/watchlist/mean_reversion" in out
     assert "required_fields=snapshot[" in out
-    assert "daily_k[change_60d,signal_score" in out
+    assert "us_momentum_quality" in out
 
 
 def test_cli_strategies_json_matches_style_preferences(monkeypatch, capsys):
@@ -138,7 +140,7 @@ def test_cli_strategies_json_matches_style_preferences(monkeypatch, capsys):
         "--risk-profile",
         "defensive",
         "--holding-period",
-        "swing",
+        "watchlist",
         "--market-regime",
         "risk_off",
         "--strict",
@@ -148,10 +150,10 @@ def test_cli_strategies_json_matches_style_preferences(monkeypatch, capsys):
     main()
 
     payload = json.loads(capsys.readouterr().out)
-    assert [item["name"] for item in payload] == ["low_volatility_quality"]
+    assert [item["name"] for item in payload] == ["global_value"]
     assert payload[0]["score"] == 6.0
     assert payload[0]["missing"] == []
-    assert payload[0]["style"]["ui_badge"] == "质量"
+    assert payload[0]["style"]["ui_badge"] == "Global"
 
 
 def test_cli_strategies_explain_matches_data_requirements(monkeypatch, capsys):
@@ -159,9 +161,9 @@ def test_cli_strategies_explain_matches_data_requirements(monkeypatch, capsys):
         "alphasift",
         "strategies",
         "--risk-profile",
-        "aggressive",
+        "defensive",
         "--data-requirement",
-        "daily_k",
+        "snapshot",
         "--limit",
         "2",
         "--explain",
@@ -171,11 +173,11 @@ def test_cli_strategies_explain_matches_data_requirements(monkeypatch, capsys):
 
     out = capsys.readouterr().out
     assert "strategy_matches=2" in out
-    assert "criteria=risk_profile=aggressive;data_requirements=daily_k;limit=2" in out
-    assert "volume_breakout" in out
-    assert "matched=risk_profile:aggressive,data_requirement:daily_k" in out
-    assert "capital_heat" in out
-    assert "missing=data_requirement:daily_k" in out
+    assert "criteria=risk_profile=defensive;data_requirements=snapshot;limit=2" in out
+    assert "global_value" in out
+    assert "matched=risk_profile:defensive,data_requirement:snapshot" in out
+    assert "us_momentum_quality" in out
+    assert "missing=risk_profile:defensive" in out
 
 
 def test_cli_strategies_compare_json_shows_parameter_diffs(monkeypatch, capsys):
@@ -302,14 +304,14 @@ def test_cli_runs_json_filters_strategy(monkeypatch, tmp_path, capsys):
 def test_cli_evaluate_batch_explain_includes_failure_review(monkeypatch, tmp_path, capsys):
     save_screen_result(
         ScreenResult(
-            strategy="volume_breakout",
-            market="cn",
+            strategy="global_value",
+            market="us",
             run_id="run_fail",
             created_at="2026-04-01T09:30:00",
             picks=[
                 Pick(
                     rank=1,
-                    code="600000",
+                    code="EXM",
                     name="浦发银行",
                     final_score=70,
                     screen_score=70,
@@ -324,7 +326,7 @@ def test_cli_evaluate_batch_explain_includes_failure_review(monkeypatch, tmp_pat
     )
 
     def fake_fetch_snapshot(*args, **kwargs):
-        snapshot = pd.DataFrame([{"code": "600000", "price": 18}])
+        snapshot = pd.DataFrame([{"code": "EXM", "price": 18}])
         snapshot.attrs["snapshot_source"] = "test"
         return snapshot
 
@@ -409,7 +411,7 @@ def test_cli_overview_json_combines_catalog_health_and_runs(monkeypatch, tmp_pat
     payload = json.loads(capsys.readouterr().out)
     assert payload["schema_version"] == 1
     assert payload["summary"]["strategy_match_count"] == 1
-    assert payload["strategy_matches"][0]["name"] == "volume_breakout"
+    assert payload["strategy_matches"][0]["name"] in {"global_value", "us_momentum_quality"}
     assert payload["recent_runs"][0]["run_id"] == "run_breakout"
     assert payload["data_source_history"]["snapshot_sources"][0]["snapshot_source"] == "sina"
     assert payload["performance_summary"]["leaderboard"][0]["strategy"] == "volume_breakout"
@@ -436,7 +438,7 @@ def test_cli_overview_explain_formats_dashboard_summary(monkeypatch, tmp_path, c
         "--risk-profile",
         "defensive",
         "--holding-period",
-        "swing",
+        "watchlist",
         "--market-regime",
         "risk_off",
         "--strict",
@@ -455,7 +457,7 @@ def test_cli_overview_explain_formats_dashboard_summary(monkeypatch, tmp_path, c
     assert "status=degraded" in out
     assert "categories=" in out
     assert "strategy_matches:" in out
-    assert "low_volatility_quality" in out
+    assert "global_value" in out
     assert "next_actions=" in out
 
 

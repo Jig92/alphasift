@@ -271,6 +271,43 @@ def _policy_html(raw: object) -> str:
     return f"<code>{_esc(policy)}</code>"
 
 
+def _render_market_digest_html(report: dict[str, Any]) -> str:
+    """Render a US/India digest as standalone English HTML."""
+    sections = []
+    for section in _as_dict_list(report.get("market_sections")):
+        section = _as_dict(section)
+        name = _esc(section.get("market_name"))
+        trade_date = _esc(section.get("trade_date"))
+        rows = []
+        for pick in _as_dict_list(section.get("top_picks")):
+            pick = _as_dict(pick)
+            score = finite_float(pick.get("avg_final_score"))
+            score_text = f"{score:.1f}" if score is not None else "—"
+            rows.append(
+                f"<tr><td>{_esc(pick.get('code'))}</td><td>{_esc(pick.get('name'))}</td>"
+                f"<td>{score_text}</td></tr>"
+            )
+        body = (
+            "<table><thead><tr><th>Symbol</th><th>Company</th><th>Score</th></tr></thead>"
+            f"<tbody>{''.join(rows)}</tbody></table>"
+            if rows else "<p>No candidates from saved runs.</p>"
+        )
+        sections.append(f"<section><h2>{name}</h2><p>Trading date {trade_date}</p>{body}</section>")
+    date_label = _esc(report.get("trade_date"))
+    return f"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AlphaSift Post-Close Digest</title>
+<style>
+body {{ font: 1rem system-ui, sans-serif; margin: 2rem auto; padding: 0 1rem; max-width: 62rem; }}
+table {{ border-collapse: collapse; width: 100%; }}
+th, td {{ text-align: left; padding: .5rem; border-bottom: 1px solid #777; }}
+section {{ margin-block: 2rem; break-inside: avoid; }}
+</style></head><body>
+<main><h1>AlphaSift Post-Close Digest</h1><p>Report date {date_label}</p>
+{''.join(sections)}</main></body></html>"""
+
+
 def render_daily_report_html(
     report: dict[str, Any],
     *,
@@ -278,6 +315,8 @@ def render_daily_report_html(
 ) -> str:
     """Render a standalone, dependency-free, printable HTML daily research report."""
     rep = _as_dict(report)
+    if rep.get("object") == "MarketDigest":
+        return _render_market_digest_html(rep)
     raw_trade_date = _clean_text(rep.get("trade_date")) or "-"
     trade_date = _esc(raw_trade_date)
     raw_pack_date = _clean_text(rep.get("pack_trade_date")) or "-"

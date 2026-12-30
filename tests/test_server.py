@@ -26,7 +26,7 @@ def test_api_health_and_index(tmp_path):
     assert status == 200
     assert "/overview" in index["endpoints"]
     assert "/markets" in index["endpoints"]
-    assert "/patterns/replay" in index["endpoints"]
+    assert "/patterns/replay" not in index["endpoints"]
     assert "/result-schema" in index["endpoints"]
     assert "/strategy" in index["endpoints"]
     assert "/strategy-compare" in index["endpoints"]
@@ -47,8 +47,8 @@ def test_api_markets_endpoint(tmp_path):
 
     status_all, payload_all = build_api_response(config, "/markets")
     assert status_all == 200
-    assert len(payload_all["markets"]) == 7
-    assert {item["id"] for item in payload_all["markets"]} == {"cn", "us", "hk", "jp", "kr", "tw", "in"}
+    assert len(payload_all["markets"]) == 2
+    assert {item["id"] for item in payload_all["markets"]} == {"us", "in"}
 
     status_us, payload_us = build_api_response(config, "/markets", query="id=us")
     assert status_us == 200
@@ -56,9 +56,8 @@ def test_api_markets_endpoint(tmp_path):
     assert payload_us["market"]["currency"] == "USD"
 
     status_cn, payload_cn = build_api_response(config, "/markets", query="market=CN")
-    assert status_cn == 200
-    assert payload_cn["market"]["id"] == "cn"
-    assert payload_cn["market"]["supports_daily_pack"] is True
+    assert status_cn == 404
+    assert payload_cn["error"] == "market_not_found"
 
     status_bad, payload_bad = build_api_response(config, "/markets", query="id=unknown_mkt")
     assert status_bad == 404
@@ -162,13 +161,13 @@ def test_api_overview_and_runs_are_ui_ready(tmp_path):
     status, overview = build_api_response(
         config,
         "/overview",
-        query="risk_profile=defensive&holding_period=swing&match_limit=1&runs_limit=1",
+        query="risk_profile=defensive&holding_period=watchlist&match_limit=1&runs_limit=1",
     )
     runs_status, runs = build_api_response(config, "/runs", query="strategy=dual_low&limit=1")
 
     assert status == 200
     assert overview["summary"]["strategy_match_count"] == 1
-    assert overview["strategy_matches"][0]["name"] == "low_volatility_quality"
+    assert overview["strategy_matches"][0]["name"] == "global_value"
     assert overview["recent_runs"][0]["run_id"] == "run_api"
     assert overview["strategy_cards"]["cards"][0]["name"]
     assert runs_status == 200
@@ -346,13 +345,13 @@ def test_api_strategies_supports_matching_query(tmp_path):
     status, payload = build_api_response(
         config,
         "/strategies",
-        query="risk_profile=aggressive&data_requirement=daily_k&limit=1",
+        query="risk_profile=defensive&data_requirement=snapshot&limit=1",
     )
 
     assert status == 200
     assert payload["schema_version"] == 1
-    assert payload["strategies"][0]["name"] == "volume_breakout"
-    assert "data_requirement:daily_k" in payload["strategies"][0]["matched"]
+    assert payload["strategies"][0]["name"] == "global_value"
+    assert "data_requirement:snapshot" in payload["strategies"][0]["matched"]
 
 
 def test_api_strategy_facets_returns_filter_values(tmp_path):
@@ -370,15 +369,15 @@ def test_api_strategy_facets_returns_filter_values(tmp_path):
     }
     assert facets["risk_profile"]["query_param"] == "risk_profile"
     assert facets["tag"]["multi"] is True
-    assert "daily_k" in data_values
-    assert "volume_breakout" in data_values["daily_k"]["strategies"]
+    assert "snapshot" in data_values
+    assert "global_value" in data_values["snapshot"]["strategies"]
 
 
 def test_api_strategy_cards_returns_ui_cards(tmp_path):
     save_screen_result(
         ScreenResult(
-            strategy="dual_low",
-            market="cn",
+            strategy="global_value",
+            market="us",
             run_id="run_card_api",
             snapshot_source="sina",
             picks=[Pick(rank=1, code="000001", name="平安银行", final_score=80, screen_score=80)],
@@ -389,7 +388,7 @@ def test_api_strategy_cards_returns_ui_cards(tmp_path):
     status, payload = build_api_response(
         _config(tmp_path),
         "/strategy-cards",
-        query="strategy=dual_low&limit=5",
+        query="strategy=global_value&limit=5",
     )
     missing_status, missing = build_api_response(
         _config(tmp_path),
@@ -399,8 +398,8 @@ def test_api_strategy_cards_returns_ui_cards(tmp_path):
 
     assert status == 200
     assert payload["schema_version"] == 1
-    assert payload["strategy_filter"] == "dual_low"
-    assert payload["cards"][0]["name"] == "dual_low"
+    assert payload["strategy_filter"] == "global_value"
+    assert payload["cards"][0]["name"] == "global_value"
     assert payload["cards"][0]["history"]["latest_run_id"] == "run_card_api"
     assert payload["cards"][0]["readiness"]["status"] == "skipped"
     assert missing_status == 404
@@ -415,9 +414,9 @@ def test_api_strategy_readiness_defaults_to_all_strategies_without_live(tmp_path
     assert payload["config"]["live_checks"] is False
     assert payload["strategy_requirements"]["mode"] == "all"
     summary = payload["strategy_readiness_summary"]
-    assert summary["strategy_count"] >= 9
-    assert summary["unchecked_strategy_count"] >= 9
-    assert summary["status_counts"]["skipped"] >= 9
+    assert summary["strategy_count"] == 2
+    assert summary["unchecked_strategy_count"] == 2
+    assert summary["status_counts"]["skipped"] == 2
     assert payload["strategy_coverage"][0]["status"] == "skipped"
 
 
@@ -425,7 +424,7 @@ def test_api_strategy_readiness_supports_single_strategy_and_errors(tmp_path):
     status, payload = build_api_response(
         _config(tmp_path),
         "/strategy-readiness",
-        query="strategy=low_volatility_quality",
+        query="strategy=global_value",
     )
     missing_status, missing = build_api_response(
         _config(tmp_path),
@@ -434,11 +433,11 @@ def test_api_strategy_readiness_supports_single_strategy_and_errors(tmp_path):
     )
 
     assert status == 200
-    assert payload["strategy_requirements"]["strategy"] == "low_volatility_quality"
+    assert payload["strategy_requirements"]["strategy"] == "global_value"
     assert payload["strategy_readiness_summary"]["strategy_count"] == 1
     assert (
         payload["strategy_readiness_summary"]["unchecked_strategies"][0]["strategy"]
-        == "low_volatility_quality"
+        == "global_value"
     )
     assert missing_status == 404
     assert missing["error"] == "strategy_not_found"
@@ -448,15 +447,15 @@ def test_api_strategy_detail_returns_one_strategy(tmp_path):
     status, payload = build_api_response(
         _config(tmp_path),
         "/strategy",
-        query="name=low_volatility_quality",
+        query="name=global_value",
     )
 
     assert status == 200
     assert payload["schema_version"] == 1
-    assert payload["strategy"]["name"] == "low_volatility_quality"
+    assert payload["strategy"]["name"] == "global_value"
     assert payload["strategy"]["style"]["risk_profile"] == "defensive"
-    assert "daily_k" in payload["strategy"]["data_requirements"]
-    assert "volatility_20d_pct" in payload["strategy"]["required_daily_fields"]
+    assert "snapshot" in payload["strategy"]["data_requirements"]
+    assert payload["strategy"]["market_scope"] == ["us", "in"]
 
 
 def test_api_strategy_detail_errors_are_json(tmp_path):
@@ -872,23 +871,23 @@ def test_api_markets_digest_endpoint_and_validation(tmp_path):
     save_screen_result(
         ScreenResult(
             strategy="global_value",
-            market="hk",
-            run_id="srv_hk_val",
+            market="in",
+            run_id="srv_in_val",
             track="rules",
             created_at="2026-11-20T09:00:00Z",
             snapshot_count=300,
             after_filter_count=5,
             picks=[
-                Pick(rank=1, code="00700", name="Tencent", final_score=87.0, screen_score=87.0),
+                Pick(rank=1, code="RELIANCE.NS", name="Reliance", final_score=87.0, screen_score=87.0),
             ],
         ),
         data_dir=cfg.data_dir,
     )
 
-    status, payload = build_api_response(cfg, "/markets-digest", query="markets=us,hk")
+    status, payload = build_api_response(cfg, "/markets-digest", query="markets=us,in")
     assert status == 200
     assert payload["object"] == "MarketDigest"
-    assert payload["markets"] == ["us", "hk"]
+    assert payload["markets"] == ["us", "in"]
     assert payload["market_sections"][0]["top_picks"][0]["code"] == "AAPL"
     assert payload["market_sections"][0]["top_picks"][0]["strategy_count"] == 2
     assert payload["market_news"]["items"] == []
@@ -1092,8 +1091,8 @@ def test_api_limits_clamp_bounds_and_apply_to_unfiltered_strategies(tmp_path):
     cfg = _config(tmp_path)
     save_screen_result(
         ScreenResult(
-            strategy="dual_low",
-            market="cn",
+            strategy="global_value",
+            market="us",
             run_id="run_limit_clamp",
             snapshot_source="sina",
             picks=[Pick(rank=1, code="000001", name="平安银行", final_score=80, screen_score=80)],
@@ -1120,7 +1119,7 @@ def test_api_limits_clamp_bounds_and_apply_to_unfiltered_strategies(tmp_path):
     st_cards, p_cards = build_api_response(
         cfg,
         "/strategy-cards",
-        query="strategy=dual_low&limit=0",
+        query="strategy=global_value&limit=0",
     )
     assert st_cards == 200
     assert p_cards["cards"][0]["history"]["latest_run_id"] == "run_limit_clamp"
@@ -1168,8 +1167,8 @@ def test_api_post_screen_runs_validates_enforces_loopback_and_origin(tmp_path, m
     st_ok, pl_ok = server_mod.build_screen_post_response(
         cfg,
         json.dumps({
-            "market": "cn",
-            "strategy": "dual_low",
+            "market": "us",
+            "strategy": "global_value",
             "max_output": 99,
             "use_llm": "false",
             "save_run": True,
@@ -1188,7 +1187,7 @@ def test_api_post_screen_runs_validates_enforces_loopback_and_origin(tmp_path, m
 
     st_disabled, pl_disabled = server_mod.build_screen_post_response(
         cfg,
-        b'{"market":"cn","strategy":"dual_low"}',
+        b'{"market":"us","strategy":"global_value"}',
         allow_screen=False,
     )
     assert st_disabled == 403
@@ -1200,7 +1199,7 @@ def test_api_post_screen_runs_validates_enforces_loopback_and_origin(tmp_path, m
 
     st_missing_s, pl_missing_s = server_mod.build_screen_post_response(
         cfg,
-        b'{"market":"cn","strategy":"no_such_strategy"}',
+        b'{"market":"us","strategy":"no_such_strategy"}',
         allow_screen=True,
     )
     assert st_missing_s == 404
@@ -1208,7 +1207,7 @@ def test_api_post_screen_runs_validates_enforces_loopback_and_origin(tmp_path, m
 
     st_bad_mkt, pl_bad_mkt = server_mod.build_screen_post_response(
         cfg,
-        b'{"market":"us","strategy":"dual_low"}',
+        b'{"market":"in","strategy":"us_momentum_quality"}',
         allow_screen=True,
     )
     assert st_bad_mkt == 400
@@ -1223,7 +1222,7 @@ def test_api_post_screen_runs_validates_enforces_loopback_and_origin(tmp_path, m
     thread.start()
     try:
         conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
-        payload = json.dumps({"market": "cn", "strategy": "dual_low", "max_output": 3}).encode("utf-8")
+        payload = json.dumps({"market": "us", "strategy": "global_value", "max_output": 3}).encode("utf-8")
         conn.request(
             "POST",
             "/api/screen",
@@ -1310,7 +1309,7 @@ def test_server_guards_query_prefix_origin_malformed_content_length_bool_screen_
     st_bm, pl_bm = server_mod.build_screen_post_response(cfg, b'{"market":true,"strategy":"dual_low"}')
     assert st_bm == 400 and pl_bm["error"] == "invalid_market"
 
-    st_bs, pl_bs = server_mod.build_screen_post_response(cfg, b'{"market":"cn","strategy":true}')
+    st_bs, pl_bs = server_mod.build_screen_post_response(cfg, b'{"market":"us","strategy":true}')
     assert st_bs == 400 and pl_bs["error"] == "missing_strategy"
 
     with pytest.raises(ValueError, match="port"):

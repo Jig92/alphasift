@@ -44,7 +44,7 @@ from alphasift.jsonutil import atomic_write_strict_json, atomic_write_text, fini
 from alphasift.normalize import safe_bool, safe_text  # noqa: E402
 from scripts.risk_control import compare_controls, control_result, read_control  # noqa: E402
 
-SESSIONS = {"asia": ["cn", "hk", "jp", "kr", "tw", "in"], "us": ["us"]}
+SESSIONS = {"asia": ["in"], "us": ["us"]}
 WINDOWS = [5, 10, 20]
 SNAPSHOT_TIMEOUT_SEC = 5 * 60
 SCREEN_TIMEOUT_SEC = 20 * 60
@@ -1108,18 +1108,20 @@ def _load_latest_report_summary(path: Path) -> dict[str, Any] | None:
     }
 
 
-def build_site(track: Path) -> dict[str, Any]:
+def build_site(track: Path, *, market_scope: tuple[str, ...] | None = None) -> dict[str, Any]:
     from alphasift.markets import get_market
     from alphasift.strategy import list_strategies
 
     site = track / "site"
     (site / "days").mkdir(parents=True, exist_ok=True)
     runs = load_runs(track)
+    if market_scope is not None:
+        runs = [run for run in runs if run["market"] in market_scope]
     eval_payload = _as_dict(_read_json(site / "evaluation.json"))
     evaluation = _as_dict(eval_payload.get("runs"))
     controls = _as_dict(eval_payload.get("risk_controls"))
     switch_date = _clean_text(eval_payload.get("entry_mode_switch_date")) or NEXT_OPEN_SWITCH_DATE
-    names = {info.name: info.display_name for info in list_strategies()}
+    names = {info.name: info.display_name for info in list_strategies(markets=market_scope)}
 
     for run in runs:
         windows = _as_dict(_as_dict(evaluation.get(run["run_id"])).get("windows"))
@@ -1152,7 +1154,7 @@ def build_site(track: Path) -> dict[str, Any]:
     )
     sc = scorecard(runs, evaluation)
     tc = track_comparison(runs, evaluation)
-    pb = _build_pattern_board(track)
+    pb = _build_pattern_board(track) if market_scope is None or "cn" in market_scope else None
     if pb is not None:
         atomic_write_strict_json(site / "patterns.json", pb, indent=None)
         latest_pat = _as_dict(pb.get("latest"))
@@ -2080,6 +2082,14 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     markets = [m.strip() for m in args.markets.split(",") if m.strip()] or SESSIONS[args.session]
 
+    if args.command in {"screen", "evaluate"}:
+        from alphasift.markets import get_active_market
+
+        try:
+            markets = list(dict.fromkeys(get_active_market(m).id for m in markets))
+        except ValueError as exc:
+            parser.error(str(exc))
+
     if args.command == "screen":
         log = run_session(
             args.session, args.track, markets=markets, ai_track=args.ai_track, pack_dir=args.pack_dir
@@ -2111,7 +2121,9 @@ def main(argv: list[str] | None = None) -> int:
             replay_json_path=args.replay_json,
         )
         return 0
-    build_site(args.track)
+    from alphasift.markets import ACTIVE_MARKET_IDS
+
+    build_site(args.track, market_scope=ACTIVE_MARKET_IDS)
     return 0
 
 

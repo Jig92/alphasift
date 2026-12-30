@@ -360,7 +360,7 @@ def test_cli_doctor_data_sources_no_live_json(monkeypatch, tmp_path, capsys):
     assert "health_summary" in payload
     assert payload["freshness_summary"]["not_checked_family_count"] == 2
     assert payload["freshness_summary"]["fresh_enough"] is False
-    assert payload["config"]["snapshot_source_priority"] == ["sina", "efinance"]
+    assert payload["config"]["snapshot_source_priority"] == ["yahoo_screener", "yfinance_tickers"]
     assert saved["source_health"] == payload["source_health"]
     assert saved["health_summary"] == payload["health_summary"]
     assert saved["freshness_summary"] == payload["freshness_summary"]
@@ -460,8 +460,8 @@ def test_cli_doctor_data_sources_all_strategies_explain(monkeypatch, capsys):
     assert "strategy_scope=all" in out
     assert "strategy_readiness ready=0 attention=0" in out
     assert "strategy_coverage:" in out
-    assert "low_volatility_quality status=skipped" in out
-    assert "daily_fields=6" in out
+    assert "global_value status=skipped" in out
+    assert "daily_fields=0" in out
 
 
 def test_cli_doctor_data_sources_unknown_strategy_errors(monkeypatch, capsys):
@@ -558,16 +558,16 @@ def test_doctor_all_strategies_only_counts_strategies_for_the_checked_market(tmp
     config = Config(strategies_dir=Path("strategies"), data_dir=tmp_path)
 
     cn = doctor_data_sources(config, all_strategies=True, run_live=False).to_dict()
-    hk = doctor_data_sources(config, all_strategies=True, run_live=False, market="hk").to_dict()
+    india = doctor_data_sources(config, all_strategies=True, run_live=False, market="in").to_dict()
 
     cn_names = {item["strategy"] for item in cn["strategy_coverage"]}
-    hk_names = {item["strategy"] for item in hk["strategy_coverage"]}
+    india_names = {item["strategy"] for item in india["strategy_coverage"]}
     # CN sources cannot carry global_value's USD liquidity column.
     assert "global_value" not in cn_names and "dual_low" in cn_names
     assert "avg_amount_usd" not in cn["snapshot"]["required_fields"]
-    assert hk_names == {"global_value"}
-    assert "avg_amount_usd" in hk["snapshot"]["required_fields"]
-    assert hk["strategy_requirements"]["market"] == "hk"
+    assert india_names == {"global_value"}
+    assert "avg_amount_usd" in india["snapshot"]["required_fields"]
+    assert india["strategy_requirements"]["market"] == "in"
 
 
 def test_doctor_health_summary_and_ratio_scrub_nonfinite_and_bool():

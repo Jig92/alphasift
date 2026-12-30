@@ -462,8 +462,8 @@ def _build_ranking_prompt(
     max_chars: int | None = _DEFAULT_RANKING_PROMPT_MAX_CHARS,
     degradation: list[str] | None = None,
 ) -> str:
-    hints_text = safe_text(hints) or "无额外排序提示。"
-    context_text = safe_text(context) or "无额外上下文。只能基于候选池结构化数据和策略偏好判断。"
+    hints_text = safe_text(hints) or "No additional ranking hints."
+    context_text = safe_text(context) or "No additional context. Use the provided candidate data and strategy preferences."
     candidates_text = "\n".join(_format_candidate_for_prompt(p) for p in candidates)
     prompt = _render_ranking_prompt(hints_text, context_text, candidates_text)
     if max_chars is None or len(prompt) <= max_chars:
@@ -478,49 +478,48 @@ def _build_ranking_prompt(
 
 
 def _render_ranking_prompt(hints: str, context: str, candidates_text: str) -> str:
-    return f"""你是一个兼具深度基本面与风险排雷视角的股票研究员，任务是在“已经由代码硬筛过”的候选池内做相对排序。
-你不能推荐候选池外股票，不能修改硬筛条件，不能给目标价或承诺收益。请重点发挥代码公式无法替代的语义判断与排雷能力：
-1. **情报优先排雷（红旗一票降权）**：认真核查市场/情报上下文与 DSA 信息中的公告类别、新闻标题和负面关键词；若发现未消化重大利空（股东减持、立案调查、监管/问询函、业绩预亏或大幅下滑、商誉/债务/违约风险、退市警戒或纯粹高位蹭热点透支），必须将其 `llm_score` 严格压低到 `<= 35`，并在 `risk_flags` 与 `risk` 中写明依据；
-2. **禁止品牌/名气偏见**：严禁仅凭耳熟能详的大盘白马或银行股名气给高分；优先奖励业绩预增/扭亏、大额回购增持、重大合同中标且公告干净、资金与产业逻辑共振的标的；
-3. **跨候选可审计对比**：结合策略偏好、行业/概念持续性热度（不追单日过热炒作）对比相对强弱，所有结论必须锚定输入字段或上下文事实，不得编造未提供的数据。
+    return f"""Rank the supplied stock candidates for fundamental quality and risk. The candidates have already passed the strategy filters.
+Use only the supplied candidates and evidence. Keep filters fixed and avoid price targets or promises of returns.
 
-## 排序依据
+1. Check filings, news, and analysis for material unresolved red flags such as investigations, earnings deterioration, debt distress, delisting warnings, or heavy insider selling. Use `llm_score <= 35` and cite the evidence in `risk_flags` and `risk`.
+2. Avoid name-recognition bias. Compare candidates on their merits. Give weight to improving earnings, cash flow, buybacks, or contract wins when the evidence supports them.
+3. Tie each ranking to concrete factors or context and distinguish persistent sector strength from a single hot session.
+
+## Strategy preferences
 {hints}
 
-## 市场/情报上下文
+## Market context
 {context}
 
-## 候选列表
+## Candidates
 {candidates_text}
 
-## 输出要求
-只返回 JSON，不要 Markdown，不要解释 JSON 以外的文本。
-- 必须覆盖候选列表中全部股票代码（`code` 与输入精确一致），不得遗漏或中途截断。
-- 控制输出精简以防截断：`market_view` / `selection_logic` / `portfolio_risk` 与每只股票的 `theme` / `thesis` / `reason` / `risk` / `style_fit` 均用 1 句精炼短语（建议 ≤ 35 字）；列表字段 `catalysts` / `risk_flags` / `tags` / `watch_items` / `invalidators` 各保留 1~2 个短词（无则用 `[]`）。
-格式：
+## Response format
+Return valid JSON only. Include every candidate and use each exact input symbol. Use concise English phrases and at most two short items per list. Use empty arrays when there are no items.
 {{
-  "market_view": "一句话概括当前候选池和市场背景是否适合该策略",
-  "selection_logic": "说明本次排序最主要的2-3个判断维度",
-  "portfolio_risk": "说明最终名单可能存在的集中风险或共同风险",
+  "market_view": "How the market and shortlist fit the strategy",
+  "selection_logic": "Two or three key ranking criteria",
+  "portfolio_risk": "Shared or concentration risks",
   "ranked": [
     {{
-      "code": "股票代码",
-      "llm_score": 0-100,
-      "confidence": 0-1,
-      "sector": "行业/主题短标签，优先参考候选的 industry/concepts，并尽量统一，如 券商、银行、医药、AI算力",
-      "theme": "主要交易逻辑或主题",
-      "thesis": "该候选入选的核心投资假设",
-      "reason": "一句话排序理由（需锚定具体情报/催化或因子对比）",
-      "risk": "一句话主要排雷风险（红旗项须直指具体隐患）",
-      "catalysts": ["潜在催化1", "潜在催化2"],
-      "risk_flags": ["风险标签1"],
-      "tags": ["价值", "趋势", "防守", "事件", "流动性"],
-      "style_fit": "与策略风格的匹配度说明",
-      "watch_items": ["后续应跟踪的数据或事件"],
-      "invalidators": ["会推翻该候选逻辑的观察点"]
+      "code": "Exact stock symbol",
+      "llm_score": 0,
+      "confidence": 0,
+      "sector": "Short, consistent sector label based on industry/concepts",
+      "theme": "Primary theme",
+      "thesis": "Core investment thesis",
+      "reason": "Evidence for this ranking",
+      "risk": "Primary downside or red flag",
+      "catalysts": [],
+      "risk_flags": [],
+      "tags": [],
+      "style_fit": "Fit with the strategy",
+      "watch_items": [],
+      "invalidators": []
     }}
   ]
 }}
+Use scores from 0 to 100 and confidence from 0 to 1.
 """
 
 

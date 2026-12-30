@@ -231,10 +231,10 @@ def render_market_digest_im_card(
     ]
     mkt_labels = "·".join(lbl for lbl in label_parts if lbl)
     trade_date_lbl = safe_text(digest_dict.get("trade_date")) or "-"
-    lines = [f"**AlphaSift 全球市场盘后精选 ({trade_date_lbl})｜{mkt_labels or '多市场'}**"]
+    lines = [f"**AlphaSift Post-Close Digest ({trade_date_lbl}) | {mkt_labels or 'Markets'}**"]
     if sections:
         for sec in sections[:6]:
-            m_name = safe_text(sec.get("market_name")) or safe_text(sec.get("market")).upper() or "多市场"
+            m_name = safe_text(sec.get("market_name")) or safe_text(sec.get("market")).upper() or "Markets"
             st_cnt = max(safe_int(sec.get("strategy_count"), default=0), 0)
             sec_date = safe_text(sec.get("trade_date")) or "-"
             raw_top = sec.get("top_picks")
@@ -248,26 +248,26 @@ def render_market_digest_im_card(
                 score_val = finite_float(p.get("avg_final_score"))
                 score_num = 0.0 if score_val is None else score_val
                 label = f"{code_txt} {name_txt}".strip()
-                top_items.append(f"{label}({score_num:.1f}分)")
+                top_items.append(f"{label}({score_num:.1f} pts)")
             if top_items:
-                lines.append(f"- **{m_name}**（{st_cnt} 组策略 · {sec_date}）：{'、'.join(top_items)}")
+                lines.append(f"- **{m_name}** ({st_cnt} strategies · {sec_date}): {', '.join(top_items)}")
             else:
-                lines.append(f"- **{m_name}**：今日无新增候选")
+                lines.append(f"- **{m_name}**: No candidates")
     else:
-        lines.append("**概览**：所选市场暂无已保存的策略运行记录")
+        lines.append("**Overview**: No saved runs for the selected markets")
 
     mnews_raw = digest_dict.get("market_news")
     mnews = mnews_raw.get("items") if isinstance(mnews_raw, dict) else []
     if isinstance(mnews, list) and mnews and isinstance(mnews[0], dict):
         headline = " ".join(safe_text(mnews[0].get("title"), max_len=55).split())
         if headline:
-            lines.append(f"**市场快讯**：{headline}")
+            lines.append(f"**Market news**: {headline}")
 
     raw_url = digest_dict.get("detail_url")
     detail_url = "" if isinstance(raw_url, bool) else safe_text(raw_url)
     if detail_url:
-        lines.append(f"🔗 在线交互看板与历史战绩：{detail_url}")
-    lines.append("注：量化形态观测与回测基准，非投资建议。")
+        lines.append(f"Workbench and track record: {detail_url}")
+    lines.append("For quantitative research only.")
     chars_limit = safe_int(max_chars, default=IM_CARD_MAX_CHARS)
     if chars_limit <= 0:
         chars_limit = IM_CARD_MAX_CHARS
@@ -325,7 +325,7 @@ def build_markets_digest(
             degradation.append(f"No saved runs found for market={mkt}")
         sections.append({
             "market": mkt,
-            "market_name": MARKET_CN_NAMES.get(mkt, mkt_meta.name),
+            "market_name": mkt_meta.name,
             "benchmark": mkt_meta.benchmark_name,
             "trade_date": mkt_date,
             "strategy_count": len(strat_entries),

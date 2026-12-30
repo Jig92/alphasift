@@ -31,8 +31,7 @@
 | **Promo Card 1 — 总览英雄卡** | `docs/assets/promo/promo-card-1-overview.png` | `7 Markets` · `12 YAML` · `9 Empirical Patterns` · `T+5/10/20 next_open` · `620+ Tests` | X/Twitter 首图、LINUX DO、V2EX、掘金封面 |
 | **Promo Card 2 — 开源量化铁三角** | `docs/assets/promo/promo-card-2-trio.png` | `AlphaEvo (研究) -> AlphaSift (初筛+验证) -> daily_stock_analysis (L3精研)` | `daily_stock_analysis` / `AlphaEvo` 互链、知乎长文、公众号 |
 | **Promo Card 3 — 反过拟合与护栏** | `docs/assets/promo/promo-card-3-benchmark.png` | 涨停不可成交扣除 · 同日配对 Rules vs AI · 重大负面 `<=35` 代码级强封顶 | Show HN、Reddit `r/algotrading`、知乎量化专栏 |
-| **Live Dashboard 中文暗色实拍** | `docs/assets/dashboard-zh.png` | 真实线上 A 股微观盘面（涨跌宽度 / 7×24 资讯）、策略曲线与 9 套形态雷达 | LINUX DO 晒图、小红书图 2、中文社区详情 |
-| **Live Dashboard 英/日/亮暗对比** | `docs/assets/dashboard-light.png` · `dashboard-dark.png` · `dashboard-ja.png` | Editorial Paper Light / Obsidian Dark 三语切换实拍 | 小红书图集、X Thread、海外社区展示 |
+| **Live Dashboard 亮暗对比** | `docs/assets/dashboard-light.png` · `dashboard-dark.png` | Editorial Paper Light / Obsidian Dark 实拍 | 小红书图集、X Thread、海外社区展示 |
 | **Live Dashboard 动图轮播** | `docs/assets/dashboard-preview.gif` | 中暗主屏 → 策略追踪曲线 → 英亮主题 → 日暗主题 4 帧实拍轮播 | README 首屏、LINUX DO、V2EX 帖子配图 |
 | **独立可打印盘后研报** | `docs/assets/daily-report.png` | `daily-report --output-html` 生成：盘后综述、7 档涨跌分布、公告排雷与 20 日迷你 K 线 | 小红书图 4、V2EX/知乎长文案例 |
 | **1280×640 社交分享封面** | `docs/assets/social-preview.png` | GitHub Social Preview & Open Graph / Twitter Card 大图 | GitHub Settings、外链预览卡片 |
@@ -82,7 +81,7 @@ Factors discovered cleanly in `AlphaEvo` can be promoted into deterministic YAML
 
 - **标题**：`【开源】AlphaSift v0.3.1：形态雷达 + Walk-Forward 情绪门控 + T+5 (+2.86%/85% 胜率) 公开跟踪榜（零成本 Actions + 原生 MCP）`
 - **链接（带归因）**：`https://alphasift.zhulinsen.tech/?lang=zh&utm_source=linuxdo` · `https://github.com/ZhuLinsen/alphasift`
-- **配图顺序**：`docs/assets/dashboard-preview.gif`（或 `promo-card-1-overview.png`）→ `docs/assets/dashboard-zh.png` → `docs/assets/daily-report.png`
+- **配图顺序**：`docs/assets/dashboard-preview.gif`（或 `promo-card-1-overview.png`）→ `docs/assets/dashboard-dark.png` → `docs/assets/daily-report.png`
 - **正文终稿**：
 
 ```markdown
@@ -133,7 +132,7 @@ Factors discovered cleanly in `AlphaEvo` can be promoted into deterministic YAML
   3. `把 AI 选股和纯规则拉出来公开 PK，免费白嫖`
 - **4 图轮播顺序**：
   1. **首图（封面吸睛）**：`docs/assets/promo/promo-card-1-overview.png`（或实拍 `docs/assets/dashboard-dark.png` 裁掉顶部网址微调）
-  2. **图 2（真实看板）**：`docs/assets/dashboard-zh.png`（展示 A 股微观盘面、7×24 资讯和策略共识）
+  2. **图 2（真实看板）**：`docs/assets/dashboard-dark.png`（展示 A 股微观盘面、7×24 资讯和策略共识）
   3. **图 3（浅色/三语体验）**：`docs/assets/dashboard-light.png`
   4. **图 4（盘后独立研报）**：`docs/assets/daily-report.png`
 - **正文终稿（第三人称安利视角）**：

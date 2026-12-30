@@ -33,14 +33,11 @@ def test_mcp_initialize_tools_and_resources(tmp_path):
         "alphasift_compare_strategies",
         "alphasift_screen",
         "alphasift_list_patterns",
-        "alphasift_scan_patterns",
         "alphasift_overview",
         "alphasift_doctor_data_sources",
         "alphasift_notify_status",
         "alphasift_list_runs",
-        "alphasift_replay_patterns",
         "alphasift_markets_digest",
-        "alphasift_daily_report",
         "alphasift_markets",
         "alphasift_diagnose_stock",
     }
@@ -58,20 +55,20 @@ def test_mcp_initialize_tools_and_resources(tmp_path):
         {"jsonrpc": "2.0", "id": 6, "method": "resources/read", "params": {"uri": "alphasift://strategies"}}
     )
     strat_catalog = json.loads(strat_res["result"]["contents"][0]["text"])
-    assert len(strat_catalog["strategies"]) >= 8
+    assert {item["name"] for item in strat_catalog["strategies"]} == {"global_value", "us_momentum_quality"}
 
     pat_res = server.handle_request(
         {"jsonrpc": "2.0", "id": 61, "method": "resources/read", "params": {"uri": "alphasift://patterns"}}
     )
     pat_catalog = json.loads(pat_res["result"]["contents"][0]["text"])
-    assert len(pat_catalog["patterns"]) >= 9
+    assert pat_catalog["patterns"] == []
 
     mkt_res = server.handle_request(
         {"jsonrpc": "2.0", "id": 62, "method": "resources/read", "params": {"uri": "alphasift://markets"}}
     )
     mkt_catalog = json.loads(mkt_res["result"]["contents"][0]["text"])
-    assert len(mkt_catalog["markets"]) == 7
-    assert {item["id"] for item in mkt_catalog["markets"]} == {"cn", "us", "hk", "jp", "kr", "tw", "in"}
+    assert len(mkt_catalog["markets"]) == 2
+    assert {item["id"] for item in mkt_catalog["markets"]} == {"us", "in"}
     assert all(isinstance(item.get("session_open"), str) and item.get("currency") for item in mkt_catalog["markets"])
 
     mkt_tool = server.handle_request(
@@ -79,7 +76,7 @@ def test_mcp_initialize_tools_and_resources(tmp_path):
     )
     assert mkt_tool["result"]["isError"] is False
     mkt_tool_data = json.loads(mkt_tool["result"]["content"][0]["text"])
-    assert len(mkt_tool_data["markets"]) == 7
+    assert len(mkt_tool_data["markets"]) == 2
 
     us_tool = server.handle_request(
         {
@@ -244,7 +241,7 @@ def test_mcp_stdio_subprocess_supports_line_and_content_length_framing(tmp_path)
         decoded_msgs.append(json.loads(raw[body_start : body_start + length].decode("utf-8")))
         pos = body_start + length
     assert [m["id"] for m in decoded_msgs] == [10, 11]
-    assert len(decoded_msgs[1]["result"]["tools"]) == 15
+    assert len(decoded_msgs[1]["result"]["tools"]) == 12
 
 
 def test_mcp_round9_security_and_strict_schema_validation(tmp_path):
@@ -495,14 +492,14 @@ def test_mcp_markets_digest_tool_and_validation_guards(tmp_path):
     save_screen_result(
         ScreenResult(
             strategy="global_value",
-            market="hk",
-            run_id="hk_val_1",
+            market="in",
+            run_id="in_val_1",
             track="rules",
             created_at="2026-11-20T09:00:00Z",
             snapshot_count=300,
             after_filter_count=5,
             picks=[
-                Pick(rank=1, code="00700", name="Tencent", final_score=88.5, screen_score=88.5),
+                Pick(rank=1, code="RELIANCE.NS", name="Reliance", final_score=88.5, screen_score=88.5),
             ],
         ),
         data_dir=cfg.data_dir,
@@ -516,7 +513,7 @@ def test_mcp_markets_digest_tool_and_validation_guards(tmp_path):
         "params": {
             "name": "alphasift_markets_digest",
             "arguments": {
-                "markets": ["us", "US", "hk"],
+                "markets": ["us", "US", "in"],
                 "include_news": False,
                 "detail_url": "https://alphasift.zhulinsen.tech/",
             },
@@ -526,7 +523,7 @@ def test_mcp_markets_digest_tool_and_validation_guards(tmp_path):
     assert ok["result"]["isError"] is False
     body = json.loads(ok["result"]["content"][0]["text"])
     assert body["object"] == "MarketDigest"
-    assert body["markets"] == ["us", "hk"]
+    assert body["markets"] == ["us", "in"]
     assert len(body["market_sections"]) == 2
     assert body["market_sections"][0]["market"] == "us"
     assert body["market_sections"][0]["top_picks"][0]["code"] == "AAPL"
@@ -773,7 +770,7 @@ def test_mcp_guards_framing_unicode_digits_urls_and_trimmed_dispatch(tmp_path):
         "jsonrpc": "2.0",
         "id": 502,
         "method": " tools/call ",
-        "params": {"name": " alphasift_markets ", "arguments": {"market": "cn"}},
+        "params": {"name": " alphasift_markets ", "arguments": {"market": "in"}},
     })
     assert trimmed_tool is not None
     assert trimmed_tool["result"]["isError"] is False
@@ -829,8 +826,6 @@ def test_mcp_prompts_list_get_and_validation(tmp_path):
     prompts = list_resp["result"]["prompts"]
     names = [p["name"] for p in prompts]
     assert names == [
-        "cn_post_close_audit",
-        "pattern_walk_forward_check",
         "rules_vs_ai_attribution",
         "global_market_screen",
     ]
@@ -861,9 +856,9 @@ def test_mcp_prompts_list_get_and_validation(tmp_path):
         "jsonrpc": "2.0",
         "id": 604,
         "method": "prompts/get",
-        "params": {"name": "rules_vs_ai_attribution", "arguments": {"market": "cn", "strategy": "capital_heat"}},
+        "params": {"name": "rules_vs_ai_attribution", "arguments": {"market": "in", "strategy": "global_value"}},
     })
-    assert p3 is not None and "capital_heat" in p3["result"]["messages"][0]["content"]["text"]
+    assert p3 is not None and "global_value" in p3["result"]["messages"][0]["content"]["text"]
 
     p4 = server.handle_request({
         "jsonrpc": "2.0",

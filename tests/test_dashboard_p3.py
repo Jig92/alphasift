@@ -355,7 +355,9 @@ def test_workflows_valid_yaml_and_no_secret_echo() -> None:
     assert "GITHUB_STEP_SUMMARY" in tr_text
     assert "missing_pack_streak" in tr_text
     assert "social-preview.png" in tr_text
-    assert "session == 'rebuild'" in tr_text
+    assert 'rebuild) markets=us,in' in tr_text
+    assert 'asia) markets=in' in tr_text
+    assert tr_data["jobs"]["pack"]["if"] == "${{ false }}"
     assert "push_flag" in tr_text
     assert "robots.txt" in tr_text
     assert "sitemap.xml" in tr_text

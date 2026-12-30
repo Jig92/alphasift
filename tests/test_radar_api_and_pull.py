@@ -122,7 +122,7 @@ def test_server_radar_endpoints_and_top_level_exports(tmp_path: Path, monkeypatc
     assert s_schema == 200 and p_schema["object"] == "DailyReport"
 
     s_pat, p_pat = build_api_response(missing_pack_cfg, "/patterns")
-    assert s_pat == 200 and len(p_pat["patterns"]) == 9
+    assert s_pat == 200 and p_pat["patterns"] == []
 
     s_doc, p_doc = build_api_response(missing_pack_cfg, "/doctor/radar", query="trade_date=2026-10-08")
     assert s_doc == 200 and p_doc["status"] == "degraded"
@@ -147,47 +147,47 @@ def test_server_radar_endpoints_and_top_level_exports(tmp_path: Path, monkeypatc
     s_dr, p_dr = build_api_response(ok_cfg, "/daily-report")
     assert s_dr == 200 and p_dr["im_card_chars"] < 1200
 
-    # Save rules + AI runs matching pack trade_date -> /daily-report loads them cleanly like CLI.
+    # The digest reads market runs independently of historical China packs.
     from alphasift.models import Pick, ScreenResult
     from alphasift.store import save_screen_result
 
-    cst_ts = f"{pack.trade_date}T16:00:00+08:00"
+    close_ts = f"{pack.trade_date}T17:00:00-05:00"
     save_screen_result(
         ScreenResult(
-            strategy="momentum",
-            market="cn",
+            strategy="global_value",
+            market="us",
             run_id="api_mom_rules",
             track="rules",
             llm_ranked=False,
-            created_at=cst_ts,
-            picks=[Pick(rank=1, code="000001", name="样本1", industry="银行", final_score=80.0, screen_score=80.0)],
+            created_at=close_ts,
+            picks=[Pick(rank=1, code="AAPL", name="Apple", industry="Technology", final_score=80.0, screen_score=80.0)],
         ),
         data_dir=ok_cfg.data_dir,
     )
     save_screen_result(
         ScreenResult(
-            strategy="momentum",
-            market="cn",
+            strategy="global_value",
+            market="us",
             run_id="api_mom_ai",
             track="ai",
             llm_ranked=True,
             llm_market_view="科技成长偏强",
-            created_at=cst_ts,
-            picks=[Pick(rank=1, code="000002", name="样本2", industry="电子", final_score=88.0, screen_score=82.0)],
+            created_at=close_ts,
+            picks=[Pick(rank=1, code="MSFT", name="Microsoft", industry="Technology", final_score=88.0, screen_score=82.0)],
         ),
         data_dir=ok_cfg.data_dir,
     )
     s_dr2, p_dr2 = build_api_response(ok_cfg, "/daily-report", query="detail_url=https://example.com/u")
     assert s_dr2 == 200
-    assert len(p_dr2["strategies"]) == 2
-    assert len(p_dr2["ai_highlights"]) == 1
-    assert "[AI]" in p_dr2["im_card_markdown"]
+    assert p_dr2["markets"] == ["us", "in"]
+    assert len(p_dr2["market_sections"][0]["strategies"]) == 2
+    assert p_dr2["market_sections"][0]["top_picks"][0]["code"] == "MSFT"
     assert "https://example.com/u" in p_dr2["im_card_markdown"]
 
     s_stale_ok, p_stale_ok = build_api_response(
         ok_cfg, "/daily-report", query="expected_trade_date=2099-01-01&allow_stale_pack=true"
     )
-    assert s_stale_ok == 200 and p_stale_ok["pack_is_stale"] is True
+    assert s_stale_ok == 400 and p_stale_ok["error"] == "invalid_request"
     s_stale_err, p_stale_err = build_api_response(
         ok_cfg, "/daily-report", query="expected_trade_date=2099-01-01&allow_stale_pack=false"
     )
@@ -197,9 +197,9 @@ def test_server_radar_endpoints_and_top_level_exports(tmp_path: Path, monkeypatc
     assert s_bad == 400 and p_bad["error"] == "invalid_request"
 
     s_html, html_body = build_html_response(ok_cfg, "/daily-report.html")
-    assert s_html == 200 and "AlphaSift · A 股盘后量化投研日报" in html_body and "样本2" in html_body
+    assert s_html == 200 and "AlphaSift Post-Close Digest" in html_body and "Microsoft" in html_body
     s_html_503, html_err = build_html_response(missing_pack_cfg, "/daily-report.html")
-    assert s_html_503 == 503 and "503" in html_err
+    assert s_html_503 == 200 and "No candidates from saved runs." in html_err
     s_html_404, _ = build_html_response(ok_cfg, "/missing.html")
     assert s_html_404 == 404
 

@@ -23,13 +23,14 @@ def build_strategy_cards(
     strategy_name: str | None = None,
     runs_limit: int = 100,
     live_data_check: bool = False,
+    markets: tuple[str, ...] | None = None,
 ) -> dict[str, Any]:
     """Build strategy cards for dashboards and agents."""
     eff_limit = max(safe_int(runs_limit, default=100), 0)
     clean_strategy = safe_text(strategy_name) or None
     live_check = safe_bool(live_data_check) is True
     strategies = _filtered_strategies(
-        list_strategies(config.strategies_dir),
+        list_strategies(config.strategies_dir, markets=markets),
         strategy_name=clean_strategy,
     )
     doctor = doctor_data_sources(
@@ -37,6 +38,7 @@ def build_strategy_cards(
         run_live=live_check,
         strategy_name=clean_strategy,
         all_strategies=clean_strategy is None,
+        market=markets[0] if markets and not clean_strategy else None,
     ).to_dict()
     run_history = build_strategy_run_summary(
         data_dir=config.data_dir,

@@ -3,6 +3,10 @@
 
 from __future__ import annotations
 
+from alphasift.jsonutil import dumps_strict_json
+
+from alphasift.markets import ACTIVE_MARKET_IDS
+
 
 def render_workbench_html() -> str:
     """Return a single-file offline-safe HTML workbench interacting with local JSON endpoints."""
@@ -188,7 +192,7 @@ def render_workbench_html() -> str:
     <div class="controls">
       <a class="ctrl-link" id="btn-daily-report" href="/daily-report.html" target="_blank" rel="noopener noreferrer">Daily Report</a>
       <button type="button" id="btn-refresh">Refresh</button>
-      <button type="button" id="btn-lang">EN / 中文</button>
+      <button type="button" id="btn-lang" hidden>English</button>
       <button type="button" id="btn-theme">Light / Dark</button>
     </div>
   </header>
@@ -221,7 +225,7 @@ def render_workbench_html() -> str:
       refreshing: "Refreshing...",
       tabs: { screen: "⚡ Live Screen", overview: "Overview", strategies: "Strategies", patterns: "Patterns", runs: "Runs & Picks", digest: "Markets Digest", mcp: "MCP & API" },
       scr_title: "Interactive Full-Market Screening Studio",
-      scr_sub: "Scan 5,000+ stocks locally across 7 markets using deterministic YAML rules (0 API keys required) or optional L2 red-flag AI re-ranking.",
+      scr_sub: "Scan 5,000+ stocks locally across the US and India using deterministic YAML rules (0 API keys required) or optional L2 red-flag AI re-ranking.",
       scr_mkt_lbl: "Market",
       scr_strat_lbl: "Strategy",
       scr_top_lbl: "Top N",
@@ -232,7 +236,7 @@ def render_workbench_html() -> str:
       scr_run_btn: "⚡ Run Live Screen",
       scr_running: "Screening...",
       scr_idle_title: "Ready for 1-Click Screening",
-      scr_idle_hint: "Pick any of the 7 markets and a matching strategy above, then click ⚡ Run Live Screen to discover candidates with 8-bucket sector diversity caps and red-flag protection.",
+      scr_idle_hint: "Pick the US or India and a matching strategy above, then click ⚡ Run Live Screen to discover candidates with 8-bucket sector diversity caps and red-flag protection.",
       scr_kpis: ["Snapshot Universe", "Passed Filters", "Returned Picks", "Track", "Source"],
       scr_saved_badge: "SAVED TO RUNS",
       scr_cols: ["#", "Security", "Industry", "Price", "Chg%", "Score", "Risk & Red Flags", "Reason / Summary"],
@@ -453,15 +457,6 @@ def render_workbench_html() -> str:
     },
   };
 
-  function initialLang() {
-    const qp = new URLSearchParams(window.location.search).get("lang");
-    if (qp === "en" || qp === "zh") return qp;
-    try {
-      const saved = window.localStorage.getItem("alphasift_wb_lang");
-      if (saved === "en" || saved === "zh") return saved;
-    } catch (_) {}
-    return "en";
-  }
 
   function initialTheme() {
     const qp = new URLSearchParams(window.location.search).get("theme");
@@ -473,11 +468,12 @@ def render_workbench_html() -> str:
     return "dark";
   }
 
+  const ACTIVE_MARKETS = __ACTIVE_MARKETS__;
   const state = {
-    lang: initialLang(),
+    lang: "en",
     theme: initialTheme(),
     tab: "screen",
-    screenMarket: "cn",
+    screenMarket: ACTIVE_MARKETS[0],
     screenStrategy: "",
     screenMaxOutput: 5,
     screenUseLlm: false,
@@ -529,7 +525,7 @@ def render_workbench_html() -> str:
     refreshReqId: 0,
     refreshing: false,
     digestReqId: 0,
-    digestMarkets: ["us", "hk", "jp", "kr", "tw", "in"],
+    digestMarkets: [...ACTIVE_MARKETS],
     digestDate: "",
     digestData: null,
     digestErr: "",
@@ -752,7 +748,7 @@ def render_workbench_html() -> str:
       refBtn.setAttribute("aria-busy", state.refreshing ? "true" : "false");
     }
     const tabLabels = t("tabs");
-    const tabIds = ["screen", "overview", "strategies", "patterns", "runs", "digest", "mcp"];
+    const tabIds = ["screen", "overview", "strategies", "runs", "digest", "mcp"];
     const bar = clear(document.getElementById("tab-bar"));
     for (const id of tabIds) {
       const btn = el("button", { type: "button", class: state.tab === id ? "active" : "", text: tabLabels[id] });
@@ -773,7 +769,7 @@ def render_workbench_html() -> str:
   }
 
   function stratMarkets(s) {
-    return Array.isArray(s && s.market_scope) && s.market_scope.length ? s.market_scope : ["cn"];
+    return Array.isArray(s && s.market_scope) && s.market_scope.length ? s.market_scope : ACTIVE_MARKETS.slice(0, 1);
   }
 
   async function postJson(path, body) {
@@ -795,7 +791,7 @@ def render_workbench_html() -> str:
   }
 
   function strategiesForMarket(mkt) {
-    const clean = String(mkt || "cn").toLowerCase();
+    const clean = String(mkt || ACTIVE_MARKETS[0]).toLowerCase();
     return state.strategies.filter((s) => stratMarkets(s).map((x) => String(x).toLowerCase()).includes(clean));
   }
 
@@ -827,7 +823,7 @@ def render_workbench_html() -> str:
     const cleanCode = String(code || "").trim();
     if (!cleanCode) return;
     const reqId = ++state.diagReqId;
-    const mkt = String(market || state.screenMarket || "cn").toLowerCase();
+    const mkt = String(market || state.screenMarket || ACTIVE_MARKETS[0]).toLowerCase();
     state.diagCode = cleanCode;
     state.diagOpen = true;
     state.diagLoading = true;
@@ -1066,8 +1062,8 @@ def render_workbench_html() -> str:
 
     const formRow = el("div", { class: "toolbar" });
     const mktOpts = (state.markets && state.markets.length)
-      ? state.markets.map((m) => [String(m.id || "cn"), String(m.id || "cn").toUpperCase() + (m.name ? " · " + m.name : "")])
-      : [["cn", "CN"], ["us", "US"], ["hk", "HK"], ["jp", "JP"], ["kr", "KR"], ["tw", "TW"], ["in", "IN"]];
+      ? state.markets.map((m) => [String(m.id || ACTIVE_MARKETS[0]), String(m.id || ACTIVE_MARKETS[0]).toUpperCase() + (m.name ? " · " + m.name : "")])
+      : ACTIVE_MARKETS.map((id) => [id, id.toUpperCase()]);
     const mktSel = el("select", { id: "screen-market", "aria-label": t("scr_mkt_lbl") });
     for (const [val, lbl] of mktOpts) {
       const opt = el("option", { value: val, text: lbl });
@@ -1176,7 +1172,7 @@ def render_workbench_html() -> str:
     });
     ctrlCard.appendChild(el("div", { class: "toolbar", style: "margin-top:10px;margin-bottom:0;" }, [
       diagInput,
-      el("label", { class: "chk-lbl" }, [cbAnn, el("span", { text: t("diag_ann_lbl") })]),
+      el("label", { class: "chk-lbl hidden" }, [cbAnn, el("span", { text: t("diag_ann_lbl") })]),
       el("label", { class: "chk-lbl" }, [cbLive, el("span", { text: t("diag_live_lbl") })]),
       diagBtn,
     ]));
@@ -1540,7 +1536,7 @@ def render_workbench_html() -> str:
     ]);
     srcCard.appendChild(rawFresh);
 
-    row.appendChild(radarCard);
+    if (state.radar) row.appendChild(radarCard);
     row.appendChild(srcCard);
     root.appendChild(row);
   }
@@ -1625,10 +1621,10 @@ def render_workbench_html() -> str:
       for (const s of filtered) {
         const mkts = stratMarkets(s);
         const holding = (s.style && s.style.holding_period) || "-";
-        const cliCmd = "alphasift screen " + String(s.name || "") + " --market " + String(mkts[0] || "cn") + " --no-llm --explain";
+        const cliCmd = "alphasift screen " + String(s.name || "") + " --market " + String(mkts[0] || ACTIVE_MARKETS[0]) + " --no-llm --explain";
         const scrBtn = el("button", { type: "button", class: "mini-btn active", style: "margin-right:4px;", text: t("scr_quick_btn") });
         scrBtn.addEventListener("click", function () {
-          state.screenMarket = String(mkts[0] || "cn").toLowerCase();
+          state.screenMarket = String(mkts[0] || ACTIVE_MARKETS[0]).toLowerCase();
           state.screenStrategy = String(s.name || "");
           state.tab = "screen";
           renderAll();
@@ -1759,7 +1755,7 @@ def render_workbench_html() -> str:
     for (const p of filteredPats) {
       const statusText = String(p.status || "experimental");
       const isActive = statusText === "active";
-      const mkts = Array.isArray(p.market_scope) && p.market_scope.length ? p.market_scope : ["cn"];
+      const mkts = Array.isArray(p.market_scope) && p.market_scope.length ? p.market_scope : ACTIVE_MARKETS.slice(0, 1);
       tbody.appendChild(el("tr", null, [
         el("td", null, [el("strong", { text: p.display_name || p.name }), el("div", { class: "kpi-sub", text: p.name })]),
         el("td", null, mkts.map((m) => makeBadge(String(m).toUpperCase(), "accent"))),
@@ -1979,11 +1975,11 @@ def render_workbench_html() -> str:
     root.appendChild(picksCard);
   }
 
-  const ALL_DIGEST_MARKETS = ["us", "hk", "jp", "kr", "tw", "in", "cn"];
+  const ALL_DIGEST_MARKETS = ACTIVE_MARKETS;
 
   async function loadMarketsDigest() {
     const reqId = ++state.digestReqId;
-    const mkts = state.digestMarkets.length ? state.digestMarkets : ["us", "hk", "jp", "kr", "tw", "in"];
+    const mkts = state.digestMarkets.length ? state.digestMarkets : ACTIVE_MARKETS;
     let url = "/markets-digest?markets=" + encodeURIComponent(mkts.join(","));
     const td = String(state.digestDate || "").trim();
     if (td) url += "&trade_date=" + encodeURIComponent(td);
@@ -2180,7 +2176,7 @@ def render_workbench_html() -> str:
     const btnCopyJson = el("button", { type: "button", class: "mini-btn", text: t("copy_json") });
     btnCopyJson.addEventListener("click", function () { copyText(mcpJson, btnCopyJson, t("copy_json")); });
     const toolRow = el("div", { style: "margin:8px 0;" }, [el("span", { class: "kpi-sub", style: "margin-right:6px;", text: t("mcp_tools_lbl") + ":" })]);
-    for (const tn of ["alphasift_markets", "alphasift_screen", "alphasift_replay_patterns", "alphasift_markets_digest", "alphasift_daily_report", "alphasift_overview", "alphasift_list_strategies"]) {
+    for (const tn of ["alphasift_markets", "alphasift_screen", "alphasift_markets_digest", "alphasift_overview", "alphasift_list_strategies"]) {
       toolRow.appendChild(makeBadge(tn, "accent"));
     }
     const resRow = el("div", { style: "margin:6px 0 8px;" }, [el("span", { class: "kpi-sub", style: "margin-right:6px;", text: t("mcp_resources_lbl") + ":" })]);
@@ -2213,8 +2209,8 @@ def render_workbench_html() -> str:
 
     const epCard = el("div", { class: "card" }, [el("h3", { class: "section-title", text: t("api_title") })]);
     const eps = (state.index && state.index.endpoints) || [
-      "/health", "/overview", "/markets", "/strategies", "/patterns", "/patterns/replay", "/runs",
-      "/doctor/radar", "/doctor/data-sources", "/result-schema", "/daily-report-schema",
+      "/health", "/overview", "/markets", "/strategies", "/runs",
+      "/doctor/data-sources", "/result-schema", "/daily-report-schema",
       "/daily-report", "/daily-report.html", "/markets-digest", "/diagnose",
     ];
     const box = el("div");
@@ -2232,7 +2228,6 @@ def render_workbench_html() -> str:
     renderScreen();
     renderOverview();
     renderStrategies();
-    renderPatterns();
     renderRuns();
     renderDigest();
     renderMcp();
@@ -2248,9 +2243,9 @@ def render_workbench_html() -> str:
         fetchJson("/?format=json").catch(() => null),
         fetchJson("/overview").catch(() => null),
         fetchJson("/strategies").catch(() => ({ strategies: [] })),
-        fetchJson("/patterns").catch(() => ({ patterns: [] })),
+        Promise.resolve({ patterns: [] }),
         fetchJson("/runs").catch(() => ({ runs: [] })),
-        fetchJson("/doctor/radar").catch(() => null),
+        Promise.resolve(null),
         fetchJson("/doctor/data-sources?live=0").catch(() => null),
         fetchJson("/markets").catch(() => ({ markets: [] })),
       ]);
@@ -2281,12 +2276,6 @@ def render_workbench_html() -> str:
   }
 
   document.getElementById("btn-refresh").addEventListener("click", refreshAll);
-  document.getElementById("btn-lang").addEventListener("click", function () {
-    state.lang = state.lang === "en" ? "zh" : "en";
-    try { window.localStorage.setItem("alphasift_wb_lang", state.lang); } catch (_) {}
-    syncUrl();
-    renderAll();
-  });
   document.getElementById("btn-theme").addEventListener("click", function () {
     state.theme = state.theme === "dark" ? "light" : "dark";
     const diagBackdrop = document.getElementById("diag-modal");
@@ -2320,4 +2309,4 @@ def render_workbench_html() -> str:
 </script>
 </body>
 </html>
-"""
+""".replace("__ACTIVE_MARKETS__", dumps_strict_json(ACTIVE_MARKET_IDS, indent=None))

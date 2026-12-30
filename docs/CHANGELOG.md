@@ -38,7 +38,7 @@
 - **HTTP `/serve`、CLI、Workbench UI 与生态转换优化**：
   - HTTP 只读服务新增 `/markets`、`/patterns/replay`、`/daily-report`、`/daily-report.html` 与 `/markets-digest` 端点，并统一复用 `_json_safe(..., allow_nan=False)` 输出严格合法 RFC 8259 JSON（自动将 `NaN`/`Inf` 转为 `null`）。
   - CLI 新增 `alphasift markets` 子命令；Workbench UI 新增多市场注册表卡片与 `250D Purged Replay` 回放面板。
-  - 修复 `README.zh-CN.md` 快速开始命令，升级三语 README、公开跟踪看板与盘后 HTML 日报的 Star / GitHub Discussions 引导入口。
+  - 修复 当时的简体中文 README 快速开始命令，升级三语 README、公开跟踪看板与盘后 HTML 日报的 Star / GitHub Discussions 引导入口。
 - **依赖彻底精简与核心稳定性加固**：
   - 彻底移除遗留 `LITELLM_*` 环境变量别名，全量收敛为原生轻量 `requests` OpenAI-compatible 兼容客户端。
   - 完成核心筛选管线、结果存储、历史回溯与多源适配模块的严格 JSON 校验、非有限数（`NaN`/`Inf`）拦截与畸形输入防崩加固，全套单元测试提升至 770+ 项。
@@ -71,7 +71,7 @@
   - `scripts/track_record_page.html` 与 `alphasift/daily_report_html.py` 全面接入中/英/日三语切换（`?lang=zh|en|ja` + `localStorage` 持久化 + 浏览器语言检测），覆盖导航、KPI、策略/形态/市场阶段标签、排行榜、图表提示、历史回看及打印版日报。
   - `alphasift/notify.py`、`alphasift/config.py` 与 `track-record.yml` 新增 **钉钉（HMAC-SHA256 签名）**、**Discord（Embed 卡片）** 与 **自定义 Webhook（结构化 JSON +可选 Bearer 鉴权）**，形成 6 通道幂等推送矩阵；新增 `alphasift notify status` / `alphasift notify test` CLI。
   - `scripts/track_record.py` 在 `build_site` 中零依赖生成公开 **Atom 1.0 RSS 订阅源**（`site/feed.xml`），并在看板导航与页脚提供一键订阅入口。
-  - 新增深/浅双主题矢量 Hero Banner（`docs/assets/banner-{dark,light}.svg`）与 2× 高清多语言截图，重构 `README.md`、`README.zh-CN.md`、`README.ja.md` 并补全 `.env.example`、`docs/configuration.md`、`docs/deployment.md`、`SKILL.md`。
+  - 新增深/浅双主题矢量 Hero Banner（`docs/assets/banner-{dark,light}.svg`）与 2× 高清多语言截图，重构 当时的英文、简体中文和日文 README 并补全 `.env.example`、`docs/configuration.md`、`docs/deployment.md`、`SKILL.md`。
 
 - **模型默认升级、策略正交化、形态毕业与私有化 CI**：
   - `alphasift/config.py` 默认主模型升级为 `gemini/gemini-3.8-flash`，未显式覆盖 `LITELLM_FALLBACK_MODELS` 时自动挂载 `gemini/gemini-4-hydrogen` 备选链路。

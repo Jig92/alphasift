@@ -146,17 +146,26 @@ def test_diagnose_stock_3d_offline_pack_runs_and_red_flag_cap(tmp_path: Path) ->
 
 
 def test_diagnose_cli_http_and_mcp_tool(tmp_path: Path, monkeypatch, capsys) -> None:
-    _pack, pdir = _make_cn_pack(tmp_path)
+    from alphasift.store import save_screen_result
+
+    save_screen_result(
+        ScreenResult(
+            strategy="global_value", market="in", run_id="diagnose-india",
+            picks=[Pick(rank=1, code="RELIANCE.NS", name="Reliance", final_score=80, screen_score=80)],
+        ),
+        data_dir=tmp_path,
+    )
     cfg = Config(data_dir=tmp_path)
 
     # HTTP GET /diagnose
     st_bad, body_bad = build_api_response(cfg, "/diagnose", query="")
     assert st_bad == 400 and body_bad["error"] == "missing_code"
 
-    st_ok, body_ok = build_api_response(cfg, "/diagnose", query="code=000001&market=cn&live=0")
+    st_ok, body_ok = build_api_response(cfg, "/diagnose", query="code=RELIANCE.NS&market=in&live=0")
     assert st_ok == 200
-    assert body_ok["code"] == "000001"
-    assert len(body_ok["kline_bars"]) == 20
+    assert body_ok["code"] == "RELIANCE.NS"
+    assert body_ok["market"] == "in"
+    assert build_api_response(cfg, "/diagnose", query="code=000001&market=cn")[0] == 400
 
     # MCP alphasift_diagnose_stock
     server = MCPServer(cfg)
@@ -164,22 +173,22 @@ def test_diagnose_cli_http_and_mcp_tool(tmp_path: Path, monkeypatch, capsys) -> 
         "jsonrpc": "2.0",
         "id": 701,
         "method": "tools/call",
-        "params": {"name": "alphasift_diagnose_stock", "arguments": {"code": "000001", "market": "cn", "allow_live_fetch": False}},
+        "params": {"name": "alphasift_diagnose_stock", "arguments": {"code": "RELIANCE.NS", "market": "in", "allow_live_fetch": False}},
     })
     assert resp is not None and resp["result"]["isError"] is False
     parsed = json.loads(resp["result"]["content"][0]["text"])
-    assert parsed["code"] == "000001" and parsed["found"] is True
+    assert parsed["code"] == "RELIANCE.NS" and parsed["found"] is True
 
     # CLI alphasift check
     monkeypatch.setenv("ALPHASIFT_DATA_DIR", str(tmp_path))
     monkeypatch.setattr(
         sys,
         "argv",
-        ["alphasift", "check", "000001", "--pack-dir", str(pdir), "--no-live", "--json"],
+        ["alphasift", "check", "RELIANCE.NS", "--market", "in", "--no-live", "--json"],
     )
     cli_main()
     cli_payload = json.loads(capsys.readouterr().out)
-    assert cli_payload["code"] == "000001" and cli_payload["found"] is True
+    assert cli_payload["code"] == "RELIANCE.NS" and cli_payload["found"] is True
 
 
 def test_strategy_overrides_yaml_roundtrip_and_post_screen(tmp_path: Path, monkeypatch) -> None:
@@ -228,7 +237,7 @@ def test_strategy_overrides_yaml_roundtrip_and_post_screen(tmp_path: Path, monke
     # POST /api/screen returns effective_yaml and rejects bad overrides with 400
     st_err, body_err = build_screen_post_response(
         cfg,
-        json.dumps({"market": "cn", "strategy": "dual_low", "strategy_overrides": {"max_same_bucket": 99}}).encode("utf-8"),
+        json.dumps({"market": "us", "strategy": "global_value", "strategy_overrides": {"max_same_bucket": 99}}).encode("utf-8"),
     )
     assert st_err == 400 and body_err["error"] == "invalid_overrides"
 
@@ -250,8 +259,8 @@ def test_strategy_overrides_yaml_roundtrip_and_post_screen(tmp_path: Path, monke
     st_ok, body_ok = build_screen_post_response(
         cfg,
         json.dumps({
-            "market": "cn",
-            "strategy": "dual_low",
+            "market": "us",
+            "strategy": "global_value",
             "strategy_overrides": {"hard_filters": {"pe_ttm_max": 25.0}},
             "include_yaml": True,
         }).encode("utf-8"),

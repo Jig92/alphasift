@@ -92,6 +92,19 @@ MARKETS: dict[str, MarketSpec] = {
     )
 }
 
+ACTIVE_MARKET_IDS = ("us", "in")
+DEFAULT_MARKET = ACTIVE_MARKET_IDS[0]
+ACTIVE_MARKETS = {market: MARKETS[market] for market in ACTIVE_MARKET_IDS}
+
+
+def get_active_market(market: str) -> MarketSpec:
+    """Validate a market for current user-facing workflows."""
+    key = market.strip().lower() if isinstance(market, str) else ""
+    if key not in ACTIVE_MARKETS:
+        raise ValueError(f"Unsupported market: {market!r} (supported: {', '.join(ACTIVE_MARKET_IDS)})")
+    return ACTIVE_MARKETS[key]
+
+
 # Suffixes that mark a non-CN Yahoo listing. A-share Yahoo/vendor suffixes
 # (.SS/.SH/.SZ/.BJ) are deliberately absent so they still normalize to 6 digits.
 FOREIGN_YAHOO_SUFFIXES: frozenset[str] = frozenset(

@@ -26,6 +26,7 @@ def build_overview(
     live_data_check: bool = False,
     strategy_match: dict[str, Any] | None = None,
     match_limit: int = 5,
+    markets: tuple[str, ...] | None = None,
 ) -> dict[str, Any]:
     """Build one compact payload for dashboards, agents, and notification surfaces."""
     focused_strategy = safe_text(strategy_name) or None
@@ -33,12 +34,13 @@ def build_overview(
     runs_limit_val = max(safe_int(runs_limit, default=5), 0)
     history_limit = max(runs_limit_val, 20)
     match_limit_val = max(safe_int(match_limit, default=5), 1)
-    strategies = list_strategies(config.strategies_dir)
+    strategies = list_strategies(config.strategies_dir, markets=markets)
     doctor = doctor_data_sources(
         config,
         run_live=live_check,
         strategy_name=focused_strategy,
         all_strategies=focused_strategy is None,
+        market=markets[0] if markets and not focused_strategy else None,
     ).to_dict()
     recent_runs = list_saved_runs(
         data_dir=config.data_dir,
@@ -72,6 +74,7 @@ def build_overview(
             config.strategies_dir,
             **match_kwargs,
             limit=match_limit_val,
+            markets=markets,
         )
 
     payload = {

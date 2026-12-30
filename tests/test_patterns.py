@@ -387,7 +387,7 @@ def test_replay_next_open_tradability_limit_down_roll_and_graduation(
     monkeypatch.setattr(sys, "argv", ["alphasift", "patterns", "list", "--include-experimental", "--json"])
     cli_main()
     listed = json.loads(capsys.readouterr().out)
-    assert len(listed) == 9
+    assert listed == []
 
 
 def test_cli_patterns_scan_json(tmp_path: Path, monkeypatch, capsys) -> None:

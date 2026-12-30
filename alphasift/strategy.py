@@ -6,6 +6,7 @@ import hashlib
 import logging
 import math
 from dataclasses import asdict, fields
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
@@ -301,7 +302,7 @@ def _strategy_dir_signature(strategies_dir: Path) -> tuple[tuple[str, int, int, 
     return tuple(signature)
 
 
-def list_strategies(strategies_dir: Path | None = None) -> list[StrategyInfo]:
+def list_strategies(strategies_dir: Path | None = None, *, markets: Iterable[str] | None = None) -> list[StrategyInfo]:
     """List available screening strategies."""
     from alphasift.config import Config
     from alphasift.filter import requires_daily_features
@@ -311,7 +312,13 @@ def list_strategies(strategies_dir: Path | None = None) -> list[StrategyInfo]:
 
     strategies = load_all_strategies(strategies_dir)
     infos: list[StrategyInfo] = []
+    market_filter = set(markets) if markets is not None else None
     for s in strategies.values():
+        scope = s.screening.market_scope
+        if market_filter is not None:
+            scope = [market for market in scope if market in market_filter]
+            if not scope:
+                continue
         daily_required = requires_daily_features(s.screening.hard_filters)
         infos.append(StrategyInfo(
             name=s.name,
@@ -320,7 +327,7 @@ def list_strategies(strategies_dir: Path | None = None) -> list[StrategyInfo]:
             version=s.version,
             category=s.category,
             tags=s.tags,
-            market_scope=s.screening.market_scope,
+            market_scope=scope,
             requires_daily_features=daily_required,
             data_requirements=_strategy_data_requirements(s, daily_required=daily_required),
             required_snapshot_fields=_required_snapshot_fields(s.screening.hard_filters),
@@ -333,9 +340,9 @@ def list_strategies(strategies_dir: Path | None = None) -> list[StrategyInfo]:
     return infos
 
 
-def strategy_facets(strategies_dir: Path | None = None) -> dict[str, object]:
+def strategy_facets(strategies_dir: Path | None = None, *, markets: Iterable[str] | None = None) -> dict[str, object]:
     """Return UI-ready filter facets for the strategy catalog."""
-    return strategy_facets_from_infos(list_strategies(strategies_dir))
+    return strategy_facets_from_infos(list_strategies(strategies_dir, markets=markets))
 
 
 def strategy_facets_from_infos(strategies: list[StrategyInfo]) -> dict[str, object]:
@@ -478,6 +485,7 @@ def match_strategies(
     daily_required: bool | None = None,
     strict: bool = False,
     limit: int | None = None,
+    markets: Iterable[str] | None = None,
 ) -> list[dict[str, object]]:
     """Rank strategies by UI/agent-facing selection preferences."""
     criteria = {
@@ -492,7 +500,7 @@ def match_strategies(
     required_tags = _normalized_values(tags)
     results: list[dict[str, object]] = []
 
-    for info in list_strategies(strategies_dir):
+    for info in list_strategies(strategies_dir, markets=markets):
         score = 0.0
         matched: list[str] = []
         missing: list[str] = []

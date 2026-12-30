@@ -301,9 +301,8 @@ def test_doctor_radar_and_cli_smoke(tmp_path: Path, monkeypatch, capsys) -> None
         [
             "alphasift",
             "daily-report",
-            "--pack-dir",
-            str(pack_dir),
-            "--no-announcements",
+            "--markets",
+            "us,in",
             "--no-news",
             "--output-json",
             str(out_json),
@@ -319,7 +318,7 @@ def test_doctor_radar_and_cli_smoke(tmp_path: Path, monkeypatch, capsys) -> None
     assert cli_rep["im_card_chars"] < 1200
     assert cli_rep["push"]["status"] == "skipped_no_channels"
 
-    # When a webhook IS configured, daily-report --push without --expected-trade-date guards against stale historical packs
+    # Legacy pack options must fail before notification delivery, even with a webhook configured.
     monkeypatch.setenv("WECOM_WEBHOOK_URL", "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=TEST")
     monkeypatch.setattr("alphasift.markets.latest_settled_close", lambda _m: (date(2099, 1, 1), 60.0))
     monkeypatch.setattr(
@@ -336,10 +335,10 @@ def test_doctor_radar_and_cli_smoke(tmp_path: Path, monkeypatch, capsys) -> None
             "--json",
         ],
     )
-    cli_main()
-    stale_rep = json.loads(capsys.readouterr().out)
-    assert stale_rep["pack_is_stale"] is True
-    assert stale_rep["push"]["status"] == "skipped_stale_pack"
+    with pytest.raises(SystemExit) as exc:
+        cli_main()
+    assert exc.value.code == 2
+    assert "Legacy China pack options" in capsys.readouterr().err
 
 
 def test_daily_report_alert_first_order_and_reserved_budget() -> None:
@@ -1455,7 +1454,7 @@ def test_notify_retry_fmt_title_and_markdown_digest_scrub_nonfinite_and_bool():
         }],
     }
     global_md = _render_markdown_digest(dirty_global, "fallback", title="Global")
-    assert "0 组策略" in global_md and "0.0分" in global_md
+    assert "0 strategies" in global_md and "0.0 pts" in global_md
     assert "nan" not in global_md.lower() and "inf" not in global_md.lower()
 
 
@@ -1538,11 +1537,11 @@ def test_notify_feishu_card_and_telegram_html_scrub_nonfinite_and_bool():
         }],
     }
     g_card = json.dumps(_build_feishu_card(dirty_global, "fallback", title="Global"), allow_nan=False, ensure_ascii=False)
-    assert "0 组策略" in g_card and "0.0分" in g_card
+    assert "0 strategies" in g_card and "0.0 pts" in g_card
     assert "nan" not in g_card.lower() and "inf" not in g_card.lower()
 
     g_tg = _render_telegram_html(dirty_global, "fallback", title="Global")
-    assert "0组策略" in g_tg and "0.0分" in g_tg
+    assert "0 strategies" in g_tg and "0.0 pts" in g_tg
     assert "nan" not in g_tg.lower() and "inf" not in g_tg.lower()
 
 
@@ -1650,7 +1649,7 @@ def test_notify_email_html_discord_and_webhook_scrub_nonfinite_and_bool():
         }],
     }
     email_global = _render_email_html(dirty_global, "fallback", title="Global")
-    assert "0 组策略" in email_global
+    assert "0 strategies" in email_global
     assert "nan" not in email_global.lower() and "inf" not in email_global.lower()
 
 
@@ -1749,8 +1748,8 @@ def test_daily_report_and_market_digest_scrub_nonfinite_and_bool() -> None:
         ],
     }
     digest_card = render_market_digest_im_card(dirty_digest)
-    assert "0 组策略" in digest_card
-    assert "0.0分" in digest_card
+    assert "0 strategies" in digest_card
+    assert "0.0 pts" in digest_card
     assert "True" not in digest_card
     assert "nan" not in digest_card.lower() and "inf" not in digest_card.lower()
 

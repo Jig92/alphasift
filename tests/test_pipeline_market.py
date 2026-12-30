@@ -44,15 +44,18 @@ def _hk_snapshot():
     )
 
 
-def test_non_cn_screen_skips_a_share_industry_provider(monkeypatch):
+@pytest.mark.parametrize("market,suffix", [("us", ""), ("in", ".NS")])
+def test_non_cn_screen_skips_a_share_industry_provider(monkeypatch, market, suffix):
     calls = []
 
     def fake_enrich(df, **kwargs):
         calls.append(kwargs)
         return df, []
 
+    symbols = [f"{ticker}{suffix}" for ticker in ("AAA", "BBB", "CCC", "DDD")]
+    snapshot = _hk_snapshot().assign(code=symbols)
     monkeypatch.setattr(
-        "alphasift.pipeline.fetch_snapshot_with_fallback", lambda *a, **k: _hk_snapshot()
+        "alphasift.pipeline.fetch_snapshot_with_fallback", lambda *a, **k: snapshot
     )
     monkeypatch.setattr("alphasift.pipeline.enrich_industry_concepts", fake_enrich)
     monkeypatch.setattr(
@@ -61,7 +64,7 @@ def test_non_cn_screen_skips_a_share_industry_provider(monkeypatch):
 
     result = screen(
         "global_value",
-        market="hk",
+        market=market,
         use_llm=False,
         industry_provider="akshare",
         config=Config(),
@@ -70,7 +73,7 @@ def test_non_cn_screen_skips_a_share_industry_provider(monkeypatch):
     assert calls == []
     assert any("Industry provider akshare skipped" in item for item in result.degradation)
     codes = {pick.code for pick in result.picks}
-    assert codes and codes <= {"0005.HK", "0939.HK", "1398.HK"}
+    assert codes and codes <= set(symbols[:3])
     # global_value's USD 1M average traded value floor drops the thin listing.
-    assert "9999.HK" not in codes
+    assert symbols[3] not in codes
     assert result.after_filter_count == 3
